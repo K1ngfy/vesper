@@ -21,7 +21,7 @@ function releaseWorker(worker: Worker): void {
 }
 
 /** Run in an extension page, where the worker URL and CSP belong to VESPER. */
-export function startEngineJob(text: string, scheme: Scheme, validate = false) {
+export function startEngineJob(text: string, scheme: Scheme, validate = false, review = false) {
   const worker = acquireWorker();
   let timer: ReturnType<typeof setTimeout>;
   let settled = false;
@@ -44,7 +44,7 @@ export function startEngineJob(text: string, scheme: Scheme, validate = false) {
     worker.onerror = () => finish(false, () => reject(new Error('engine-worker-error')));
     worker.onmessageerror = () => finish(false, () => reject(new Error('engine-message-error')));
     try {
-      worker.postMessage({ text, scheme, validate });
+      worker.postMessage({ text, scheme, validate, review });
     } catch (error) {
       finish(false, () => reject(error));
     }

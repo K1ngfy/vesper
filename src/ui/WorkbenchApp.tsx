@@ -22,10 +22,12 @@ import {
 import { t } from '../i18n';
 import { startEngineJob } from '../core/worker-job';
 import VesperLogo from './VesperLogo';
+import { RedactionReview } from '../core/redaction-review';
+import { mountReviewControls, toggleLabel } from './review-controls';
+import { mapTextOffset, useSyncScroll } from './sync-scroll';
 
 const WORKER_THRESHOLD = 12 * 1024;
 const HIGHLIGHT_LIMIT = 500;
-const DISPLAY_CHAR_LIMIT = 256 * 1024;
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 const FILE_EXTS = ['.txt', '.log', '.md', '.json', '.csv'];
 
@@ -37,7 +39,8 @@ export interface WorkbenchAppProps {
 }
 
 export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProps = {}) {
-  const isVertical = layout === 'vertical';
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 560px)').matches);
+  const isVertical = layout === 'vertical' || narrow;
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [schemeId, setSchemeId] = useState('');
   const [input, setInput] = useState('');
@@ -55,17 +58,58 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
   const mappingRevision = useRef(0);
   const noticeTimer = useRef<number | null>(null);
 
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const resultTextRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const refreshControls = useRef<(() => void) | null>(null);
+  const [revision, setRevision] = useState(0);
 
   const scheme = useMemo(
     () => schemes.find((s) => s.id === schemeId) ?? schemes[0],
     [schemes, schemeId],
   );
 
-  const res =
-    completed && completed.input === input && completed.scheme === scheme ? completed.result : null;
+  const base = completed?.input === input && completed.scheme === scheme ? completed.result : null;
+  const review = useMemo(() => (base ? new RedactionReview(input, base) : null), [base, input]);
+  const res = review?.result;
   const pending = Boolean(input && scheme && !res);
-  const displayRes = input ? (res ?? completed?.result ?? null) : null;
+  const hasEntries = Boolean(review?.entries.length);
+
+  useEffect(() => {
+    if (layout === 'vertical') return;
+    const query = window.matchMedia('(max-width: 560px)');
+    const update = () => setNarrow(query.matches);
+    query.addEventListener('change', update);
+    update();
+    return () => query.removeEventListener('change', update);
+  }, [layout]);
+
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls || !review || mode !== 'desensitize') return;
+    refreshControls.current = mountReviewControls(
+      controls,
+      review,
+      () => setRevision((v) => v + 1),
+      true,
+    );
+    return () => {
+      refreshControls.current = null;
+      controls.replaceChildren();
+    };
+  }, [review, mode]);
+
+  useEffect(() => {
+    if (!base?.hits.length || !res || !scheme) return;
+    mappingRevision.current += 1;
+    setLastMapping(res.mapping);
+    void sendMessage({
+      type: 'RECORD_MAPPING',
+      schemeId: scheme.id,
+      mapping: res.mapping,
+    }).catch(() => {});
+  }, [base, res, scheme]);
 
   function showNotice(message: string, durationMs = 0) {
     if (noticeTimer.current != null) {
@@ -184,20 +228,11 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         const asyncEngine =
           input.length >= WORKER_THRESHOLD ||
           scheme.rules.some((rule) => rule.enabled && rule.type === 'regex');
-        if (asyncEngine) job = startEngineJob(input, scheme);
-        const result = job ? await job.result : desensitize(input, scheme, true);
+        if (asyncEngine) job = startEngineJob(input, scheme, false, true);
+        const result = job ? await job.result : desensitize(input, scheme, true, true);
         if (cancelled) return;
         setCompleted({ input, scheme, result });
         showNotice('');
-        if (result.hits.length > 0) {
-          mappingRevision.current += 1;
-          setLastMapping(result.mapping);
-          void sendMessage({
-            type: 'RECORD_MAPPING',
-            schemeId: scheme.id,
-            mapping: result.mapping,
-          }).catch(() => {});
-        }
       } catch {
         if (!cancelled) showNotice('脱敏未完成，请检查规则或缩短文本后重试。');
       }
@@ -245,102 +280,163 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
     reader.readAsText(file);
   }
 
-  /** 命中清单聚合：规则名 × 次数，点击定位到首个高亮 */
-  const hitGroups = useMemo(() => {
-    const map = new Map<string, { id: string; name: string; count: number }>();
-    for (const h of displayRes?.hits ?? []) {
-      const g = map.get(h.ruleId) ?? { id: h.ruleId, name: h.ruleName, count: 0 };
-      g.count += 1;
-      map.set(h.ruleId, g);
-    }
-    return [...map.values()];
-  }, [displayRes]);
-
-  const highlightedRuleIds = useMemo(
-    () => new Set(displayRes?.hits.slice(0, HIGHLIGHT_LIMIT).map((hit) => hit.ruleId)),
-    [displayRes],
-  );
-
-  function locateHit(ruleId: string) {
-    const el = resultRef.current?.querySelector(`[data-rule="${CSS.escape(ruleId)}"]`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
-
-  /** 结果区渲染：按 hit.index 高亮被替换片段，悬停显示原值与规则名；超大文本截断 DOM 预览防卡顿 */
   const highlighted = useMemo(() => {
-    if (!displayRes) return null;
-    const truncated = displayRes.output.length > DISPLAY_CHAR_LIMIT;
-    const maxEnd = truncated ? DISPLAY_CHAR_LIMIT : displayRes.output.length;
+    if (!review) return null;
+    const { output } = review.result;
     const parts: React.ReactNode[] = [];
     let cursor = 0;
-    const visibleHits = displayRes.hits.slice(0, HIGHLIGHT_LIMIT);
-    for (let i = 0; i < visibleHits.length; i += 1) {
-      const h = visibleHits[i]!;
-      if (h.index >= maxEnd) break;
-      if (h.index > cursor) parts.push(displayRes.output.slice(cursor, h.index));
+    const ids = new Map<number, number>();
+    for (const [id, hits] of review.active) {
+      for (const hit of hits) ids.set(hit.sourceIndex, id);
+    }
+    const regions = review.result.hits
+      .slice(0, HIGHLIGHT_LIMIT)
+      .flatMap((hit) =>
+        hit.replaced
+          ? [{ ...hit, text: hit.replaced, id: ids.get(hit.sourceIndex)!, enabled: true }]
+          : [],
+      );
+    if (review.disabledEntries.size) {
+      const edits = review.result.hits.map((hit) => ({
+        source: hit.sourceIndex,
+        target: hit.index,
+        sourceLength: hit.original.length,
+        targetLength: hit.replaced.length,
+      }));
+      let activeIndex = 0;
+      for (const { id, hit, primary } of review.entries.slice(0, HIGHLIGHT_LIMIT)) {
+        if (!primary || !review.disabledEntries.has(id) || review.disabledRules.has(hit.ruleId))
+          continue;
+        while (
+          edits[activeIndex] &&
+          edits[activeIndex]!.source + edits[activeIndex]!.sourceLength <= hit.sourceIndex
+        )
+          activeIndex++;
+        if (
+          edits[activeIndex] &&
+          edits[activeIndex]!.source < hit.sourceIndex + hit.original.length
+        )
+          continue;
+        regions.push({
+          ...hit,
+          id,
+          index: mapTextOffset(hit.sourceIndex, edits),
+          text: hit.original,
+          enabled: false,
+        });
+      }
+      regions.sort((a, b) => a.index - b.index);
+    }
+    for (const hit of regions) {
+      parts.push(output.slice(cursor, hit.index));
+      const toggle = () => {
+        review.toggleEntry(hit.id);
+        refreshControls.current?.();
+        setRevision((v) => v + 1);
+      };
       parts.push(
         <mark
-          key={i}
-          className="vesper-mark vesper-mark-safe"
-          data-rule={h.ruleId}
-          title={`${h.ruleName}：${h.original}`}
+          key={hit.sourceIndex}
+          className={`vesper-mark ${hit.enabled ? 'vesper-mark-safe' : 'vesper-mark-excluded'}`}
+          role="button"
+          tabIndex={0}
+          aria-label={toggleLabel(hit.enabled, hit.ruleName)}
+          title={
+            hit.enabled
+              ? `${toggleLabel(true, hit.ruleName)}\n${hit.original}`
+              : toggleLabel(false, hit.ruleName)
+          }
+          onClick={toggle}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              toggle();
+            }
+          }}
         >
-          {h.replaced}
+          {hit.text}
         </mark>,
       );
-      cursor = h.index + h.replaced.length;
+      cursor = hit.index + hit.text.length;
     }
-    if (cursor < maxEnd) parts.push(displayRes.output.slice(cursor, maxEnd));
-    if (truncated) {
-      parts.push(
-        <div key="truncated" className="mt-2 text-xs text-[var(--vesper-text-dim)]">
-          {t.workbench.previewTruncated(DISPLAY_CHAR_LIMIT / 1024)}
-        </div>,
-      );
-    }
+    parts.push(output.slice(cursor));
     return parts;
-  }, [displayRes]);
+  }, [review, revision]);
 
-  /** 还原模式渲染：按 mark.index 高亮被还原片段（原占位符位置 → 现原值），悬停显示占位符 */
   const restoredHighlighted = useMemo(() => {
     const { output, marks } = restoreResult;
-    const truncated = output.length > DISPLAY_CHAR_LIMIT;
-    const maxEnd = truncated ? DISPLAY_CHAR_LIMIT : output.length;
-    if (marks.length === 0 && !truncated) return output;
     const parts: React.ReactNode[] = [];
     let cursor = 0;
-    const visibleMarks = marks.slice(0, HIGHLIGHT_LIMIT);
-    for (let i = 0; i < visibleMarks.length; i += 1) {
-      const mk = visibleMarks[i]!;
-      if (mk.index >= maxEnd) break;
-      if (mk.index > cursor) parts.push(output.slice(cursor, mk.index));
+    for (const mark of marks.slice(0, HIGHLIGHT_LIMIT)) {
+      parts.push(output.slice(cursor, mark.index));
       parts.push(
-        <mark
-          key={i}
-          className="vesper-mark vesper-mark-restore"
-          title={`${mk.placeholder} → ${mk.original}`}
-        >
-          {output.slice(mk.index, mk.index + mk.length)}
+        <mark key={mark.index} className="vesper-mark vesper-mark-restore" title={mark.placeholder}>
+          {mark.original}
         </mark>,
       );
-      cursor = mk.index + mk.length;
+      cursor = mark.index + mark.length;
     }
-    if (cursor < maxEnd) parts.push(output.slice(cursor, maxEnd));
-    if (truncated) {
-      parts.push(
-        <div key="truncated" className="mt-2 text-xs text-[var(--vesper-text-dim)]">
-          {t.workbench.previewTruncated(DISPLAY_CHAR_LIMIT / 1024)}
-        </div>,
-      );
-    }
+    parts.push(output.slice(cursor));
     return parts;
   }, [restoreResult]);
 
+  const edits = useMemo(() => {
+    if (mode === 'desensitize') {
+      return (res?.hits ?? []).map((hit) => ({
+        source: hit.sourceIndex,
+        target: hit.index,
+        sourceLength: hit.original.length,
+        targetLength: hit.replaced.length,
+      }));
+    }
+    let delta = 0;
+    return restoreResult.marks.map((mark) => {
+      const source = mark.index - delta;
+      delta += mark.length - mark.placeholder.length;
+      return {
+        source,
+        target: mark.index,
+        sourceLength: mark.placeholder.length,
+        targetLength: mark.length,
+      };
+    });
+  }, [mode, res, restoreResult]);
+  useSyncScroll(
+    inputRef,
+    resultRef,
+    resultTextRef,
+    mode === 'restore' ? restoreInput : input,
+    edits,
+    mode === 'restore' || Boolean(res),
+  );
+
   const mappingSize = useMemo(() => Object.keys(lastMapping).length, [lastMapping]);
+
+  const modeSwitch = (
+    <div
+      data-testid="workbench-mode-switch"
+      className={`flex shrink-0 justify-center gap-1 border-[var(--vesper-border)] p-1 text-sm ${isVertical ? 'border-y' : 'flex-col border-x'}`}
+    >
+      <button
+        className={`rounded-md px-3 py-1 ${mode === 'desensitize' ? 'bg-[var(--vesper-accent)] text-white' : 'border border-[var(--vesper-border)]'}`}
+        aria-pressed={mode === 'desensitize'}
+        onClick={() => setMode('desensitize')}
+      >
+        {t.workbench.desensitizeMode}
+      </button>
+      <button
+        className={`rounded-md px-3 py-1 ${mode === 'restore' ? 'bg-[var(--vesper-accent)] text-white' : 'border border-[var(--vesper-border)]'}`}
+        aria-pressed={mode === 'restore'}
+        onClick={() => setMode('restore')}
+      >
+        {t.workbench.restoreMode}
+      </button>
+    </div>
+  );
 
   return (
     <div className="flex h-screen flex-col">
-      {/* 顶部：品牌 + 方案选择 + 模式切换 */}
+      {/* 顶部：品牌 + 方案选择 */}
       <header
         className={`flex items-center border-b border-[var(--vesper-border)] ${
           isVertical ? 'flex-wrap gap-2 px-3 py-2.5' : 'gap-4 px-4 py-3'
@@ -368,20 +464,6 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
             </option>
           ))}
         </select>
-        <div className="ml-auto flex shrink-0 gap-2 text-sm">
-          <button
-            className={`rounded-md px-3 py-1 ${mode === 'desensitize' ? 'bg-[var(--vesper-accent)] text-white' : 'border border-[var(--vesper-border)]'}`}
-            onClick={() => setMode('desensitize')}
-          >
-            {t.workbench.desensitizeMode}
-          </button>
-          <button
-            className={`rounded-md px-3 py-1 ${mode === 'restore' ? 'bg-[var(--vesper-accent)] text-white' : 'border border-[var(--vesper-border)]'}`}
-            onClick={() => setMode('restore')}
-          >
-            {t.workbench.restoreMode}
-          </button>
-        </div>
       </header>
 
       {mode === 'desensitize' ? (
@@ -393,9 +475,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
           <div
             data-testid="workbench-pane-input"
             className={`flex flex-col ${
-              isVertical
-                ? 'min-h-0 flex-1 border-b border-[var(--vesper-border)]'
-                : 'w-1/2 border-r border-[var(--vesper-border)]'
+              isVertical ? 'min-h-0 flex-1' : 'min-w-0 flex-1'
             } ${dragOver ? 'bg-[#f3f4f6]' : ''}`}
             onDragOver={(e) => {
               e.preventDefault();
@@ -436,17 +516,19 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               </button>
             </div>
             <textarea
-              className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-sm outline-none"
+              ref={inputRef}
+              className="vesper-scroll-text min-h-0 flex-1 resize-none bg-transparent p-3 outline-none"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="粘贴或拖入文本…"
             />
           </div>
 
+          {modeSwitch}
           {/* 脱敏结果 + 命中清单 */}
           <div
             data-testid="workbench-pane-output"
-            className={`flex min-w-0 flex-col ${isVertical ? 'min-h-0 flex-1' : 'w-1/2'}`}
+            className={`flex min-w-0 flex-col ${isVertical ? 'min-h-0 flex-1' : 'flex-1'}`}
           >
             <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
               <span>{t.workbench.result}</span>
@@ -459,37 +541,15 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                 {t.workbench.copyResult}
               </button>
             </div>
-            <div
-              ref={resultRef}
-              className={`min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-3 font-mono text-sm transition-opacity ${
-                pending ? 'opacity-60' : ''
-              }`}
-            >
-              {highlighted}
-            </div>
-            {hitGroups.length > 0 && (
-              <div
-                className={`${
-                  isVertical ? 'max-h-24' : 'max-h-36'
-                } overflow-auto border-t border-[var(--vesper-border)] px-3 py-2`}
-              >
-                <div className="mb-1 text-xs text-[var(--vesper-text-dim)]">
-                  {t.workbench.hitList}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {hitGroups.map((g) => (
-                    <button
-                      key={g.id}
-                      disabled={!highlightedRuleIds.has(g.id)}
-                      className="rounded-full border border-[var(--vesper-border)] px-2 py-0.5 text-xs hover:border-[var(--vesper-accent)]"
-                      onClick={() => locateHit(g.id)}
-                    >
-                      {g.name} × {g.count}
-                    </button>
-                  ))}
-                </div>
+            <div ref={resultRef} className="min-h-0 flex-1 overflow-auto p-3">
+              <div ref={resultTextRef} className="vesper-scroll-text whitespace-pre-wrap">
+                {highlighted}
+                <span aria-hidden="true" className="select-none">
+                  {'\u200b'}
+                </span>
               </div>
-            )}
+            </div>
+            {hasEntries && <div ref={controlsRef} className="vesper-review-panel" />}
           </div>
         </div>
       ) : (
@@ -500,18 +560,18 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         >
           <textarea
             data-testid="workbench-pane-input"
-            className={`resize-none bg-transparent p-3 font-mono text-sm outline-none ${
-              isVertical
-                ? 'min-h-0 w-full flex-1 border-b border-[var(--vesper-border)]'
-                : 'w-1/2 border-r border-[var(--vesper-border)]'
+            ref={inputRef}
+            className={`vesper-scroll-text resize-none bg-transparent p-3 outline-none ${
+              isVertical ? 'min-h-0 w-full flex-1' : 'min-w-0 flex-1'
             }`}
             value={restoreInput}
             onChange={(e) => setRestoreInput(e.target.value)}
             placeholder={t.workbench.restorePlaceholder}
           />
+          {modeSwitch}
           <div
             data-testid="workbench-pane-output"
-            className={`flex min-w-0 flex-col ${isVertical ? 'min-h-0 flex-1' : 'w-1/2'}`}
+            className={`flex min-w-0 flex-col ${isVertical ? 'min-h-0 flex-1' : 'flex-1'}`}
           >
             <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
               <span>
@@ -525,8 +585,13 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                 {t.common.copy}
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-3 font-mono text-sm">
-              {restoredHighlighted}
+            <div ref={resultRef} className="min-h-0 flex-1 overflow-auto p-3">
+              <div ref={resultTextRef} className="vesper-scroll-text whitespace-pre-wrap">
+                {restoredHighlighted}
+                <span aria-hidden="true" className="select-none">
+                  {'\u200b'}
+                </span>
+              </div>
               {mappingSize === 0 || (restoreInput && restoreResult.marks.length === 0) ? (
                 <p className="mt-3 text-xs text-[var(--vesper-text-dim)]">
                   {mappingSize === 0
@@ -550,7 +615,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               {t.workbench.chars} {input.length}
             </span>
             <span>
-              {t.workbench.hits} {res?.hits.length ?? 0}
+              {t.workbench.hits} {review?.active.size ?? 0}
             </span>
             <span>
               {t.workbench.duration} {res?.durationMs ?? 0}ms

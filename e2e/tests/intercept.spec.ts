@@ -105,9 +105,21 @@ async function setup(
                 const replaced = '公司A';
                 queueMicrotask(() =>
                   receive({
-                    output: text.replace(original, replaced),
-                    hits: [{ ruleName: '机密词', original, replaced }],
-                    mapping: {},
+                    chunk: JSON.stringify({
+                      output: text.replace(original, replaced),
+                      hits: [
+                        {
+                          ruleId: 'k1',
+                          ruleName: '机密词',
+                          original,
+                          replaced,
+                          index: text.indexOf(original),
+                          sourceIndex: text.indexOf(original),
+                        },
+                      ],
+                      mapping: {},
+                    }),
+                    done: true,
                   }),
                 );
               },
@@ -190,23 +202,29 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     const original = '星辰科技 '.repeat(60).trim();
     await pasteInto(page, '#ta', original);
     const dialog = page.getByRole('dialog', { name: '粘贴预览' });
-    const list = dialog.getByRole('region', { name: '脱敏预览列表' });
-    const summary = dialog.getByText(/共 60 处，仅展示前 50 条/);
-    const footerItems = [
-      summary,
-      ...['取消', '粘贴原文', '脱敏粘贴'].map((name) => dialog.getByRole('button', { name })),
-    ];
+    const footerItems = ['取消', '粘贴原文', '脱敏粘贴'].map((name) =>
+      dialog.getByRole('button', { name }),
+    );
     for (const item of footerItems) await expect(item).toBeInViewport({ ratio: 1 });
     const initial = await Promise.all(footerItems.map((item) => item.boundingBox()));
-
-    await list.hover();
+    await dialog.locator('.rows').hover();
     await page.mouse.wheel(0, 500);
-    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     expect(await Promise.all(footerItems.map((item) => item.boundingBox()))).toEqual(initial);
     expect(await dialog.evaluate((el) => el.scrollTop)).toBe(0);
+    expect(await dialog.locator('.rows').evaluate((el) => el.shadowRoot)).toBeNull();
 
-    await dialog.getByRole('button', { name: '脱敏粘贴' }).click();
-    await expect(page.locator('#ta')).toHaveValue(original.replaceAll('星辰科技', '公司A'));
+    // The closed shadow tree is keyboard-accessible. Go to page 2 and toggle item 60.
+    await footerItems[0]!.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByText('已脱敏 59 处')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByText(/检测到 60 处/)).toBeVisible();
+    await page.keyboard.press('Enter');
+    await footerItems[2]!.click();
+    await expect(page.locator('#ta')).toHaveValue('公司A '.repeat(59) + '星辰科技');
   });
 
   test('无命中：完全放行，无 Toast 无弹窗', async ({ page }) => {

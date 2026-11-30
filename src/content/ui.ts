@@ -13,6 +13,8 @@
 import type { DesensitizeResult } from '../core/types';
 import { createVesperLogoSvg } from '../brand';
 import { t } from '../i18n';
+import { RedactionReview } from '../core/redaction-review';
+import { mountReviewControls } from '../ui/review-controls';
 
 const HOST_ID = 'vesper-shadow-host';
 let root: ShadowRoot | undefined;
@@ -63,9 +65,8 @@ const BASE_STYLE = `
   @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
   .title { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 16px; font-weight: 600; margin-bottom: 4px; }
   .title .hint { font-size: 12px; color: #6b7280; font-weight: 400; margin-left: 2px; }
-  .rows { min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 12px 0; }
+  .rows { display: flex; flex-direction: column; min-height: 0; margin: 12px 0; }
   .footer { flex: none; display: grid; gap: 12px; border-top: 1px solid #e5e5e5; padding-top: 12px; }
-  .more { color: #6b7280; font-size: 12px; }
   .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
 
   @keyframes toast-enter {
@@ -221,13 +222,17 @@ export function showProcessing(): () => void {
 }
 
 export interface PreviewActions {
-  onConfirm: () => void;
+  onConfirm: (result: DesensitizeResult) => void;
   onPasteOriginal: () => void;
   onCancel: () => void;
 }
 
 /** 预览弹窗：命中 diff（原文删除线 / 结果高亮）+ 三个操作按钮 */
-export function showPreview(res: DesensitizeResult, actions: PreviewActions): void {
+export function showPreview(
+  original: string,
+  res: DesensitizeResult,
+  actions: PreviewActions,
+): void {
   const shadow = ensureHost();
   closePreview();
   dismissToast?.();
@@ -236,53 +241,42 @@ export function showPreview(res: DesensitizeResult, actions: PreviewActions): vo
   dialog.className = 'panel dialog preview';
   dialog.setAttribute('aria-label', t.content.previewTitle);
 
-  const totalHits = res.hitCount ?? res.hits.length;
+  const review = new RedactionReview(original, res);
   const title = document.createElement('div');
   title.className = 'title';
   title.appendChild(createVesperLogoSvg(18));
   title.appendChild(document.createTextNode(t.content.previewTitle));
   const hint = document.createElement('span');
   hint.className = 'hint';
-  hint.textContent = t.content.previewHint(totalHits);
+  hint.setAttribute('aria-live', 'polite');
+  const updateHint = () => {
+    hint.textContent =
+      review.result === res
+        ? t.content.previewHint(review.active.size)
+        : `已脱敏 ${review.active.size} 处`;
+  };
+  updateHint();
   title.appendChild(hint);
   dialog.appendChild(title);
 
   const rows = document.createElement('div');
   rows.className = 'rows';
-  rows.tabIndex = 0;
-  rows.setAttribute('role', 'region');
-  rows.setAttribute('aria-label', t.content.previewList);
-  // Keep the sensitive strings out of the page-accessible shadow tree.
+  // Keep originals and edit controls outside the page-accessible shadow tree.
   const details = rows.attachShadow({ mode: 'closed' });
+  const controls = document.createElement('div');
+  controls.style.cssText = 'min-height:0;display:flex;flex-direction:column;font-size:13px;';
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(`
-    div { padding: 6px 0; border-bottom: 1px dashed #e5e5e5; font-size: 13px; overflow-wrap: anywhere; }
-    span, del { color: #6b7280; }
-    mark { background: #f3f4f6; color: #111; }
+    .review-controls { min-height: 0; display: flex; flex-direction: column; user-select: none; }
+    .review-rows { min-height: 0; overflow: auto; overscroll-behavior: contain; }
   `);
   details.adoptedStyleSheets = [sheet];
-  const excerpt = (text: string) => (text.length > 300 ? text.slice(0, 300) + '…' : text);
-  for (const h of res.hits.slice(0, 50)) {
-    const row = document.createElement('div');
-    const rule = document.createElement('span');
-    rule.textContent = excerpt(h.ruleName);
-    const del = document.createElement('del');
-    del.textContent = excerpt(h.original);
-    const mark = document.createElement('mark');
-    mark.textContent = excerpt(h.replaced);
-    row.append(rule, document.createElement('br'), del, ' → ', mark);
-    details.appendChild(row);
-  }
-  dialog.appendChild(rows);
+  details.append(controls);
+  mountReviewControls(controls, review, updateHint);
+  dialog.append(rows);
 
   const footer = document.createElement('div');
   footer.className = 'footer';
-  if (totalHits > 50) {
-    const more = document.createElement('div');
-    more.className = 'more';
-    more.textContent = `… 共 ${totalHits} 处，仅展示前 50 条`;
-    footer.appendChild(more);
-  }
 
   const actionBar = document.createElement('div');
   actionBar.className = 'actions';
@@ -297,7 +291,7 @@ export function showPreview(res: DesensitizeResult, actions: PreviewActions): vo
   confirmBtn.addEventListener('click', (event) => {
     if (!event.isTrusted) return;
     closePreview();
-    actions.onConfirm();
+    actions.onConfirm(review.result);
   });
   originalBtn.addEventListener('click', (event) => {
     if (!event.isTrusted) return;

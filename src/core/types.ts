@@ -41,16 +41,22 @@ export interface Hit {
   original: string;
   replaced: string;
   index: number;
+  /** 原文中的 UTF-16 位置，用于实例撤销和滚动映射。 */
+  sourceIndex: number;
+  /** 可接替命中的完整替换是否支持还原。 */
+  reversible?: boolean;
 }
 
 export interface DesensitizeResult {
   output: string;
   hits: Hit[];
-  /** 总命中数（当跨进程回传仅保留前 50 条预览命中时，用于准确展示总计数） */
-  hitCount?: number;
+  /** 交互预览中被默认优先级压制的命中，保留供撤销时接替。 */
+  alternatives?: Hit[];
   /** 占位符 → 原值；仅 numbered/fixed 且可逆的规则产生；mask 不可逆（文档 4.7） */
   mapping: Record<string, string>;
   durationMs: number;
+  /** 有效命中总数。仅回传计数或一处命中拆成多个高亮时使用。 */
+  hitCount?: number;
 }
 
 export type SiteMode = 'auto' | 'preview' | 'warn-only';
