@@ -10,6 +10,9 @@ export const reviewStyles = `
   .review-tag[aria-pressed="false"] { opacity: .6; text-decoration: line-through; }
   .review-pages { flex: none; justify-content: center; padding: 5px 0; }
   .review-row { display: block; width: 100%; text-align: start; padding: 6px 2px; border: 0; border-bottom: 1px dashed #e5e5e5; background: transparent; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .review-choice { display: grid; grid-template-columns: minmax(0, 1fr) 1.1rem; align-items: center; gap: 8px; }
+  .review-choice::after { content: ''; box-sizing: border-box; width: 1rem; height: 1rem; border: 1px solid currentColor; border-radius: 3px; text-align: center; line-height: 1rem; }
+  .review-choice[aria-checked="true"]::after { content: '✓'; color: white; background: #111; border-color: #111; }
   .review-row mark { background: #f3f4f6; color: #111; }
   .review-row span, .review-row del { color: #6b7280; }
   .review-row:hover:not(:disabled), .review-tag:hover { background: #f3f4f6; }
@@ -126,17 +129,24 @@ export function mountReviewControls(
         row.className = 'review-row';
         row.dataset.entry = String(id);
         row.disabled = review.disabledRules.has(hit.ruleId);
-        row.setAttribute('aria-pressed', String(enabled));
+        if (expandable) row.setAttribute('aria-pressed', String(enabled));
+        else {
+          row.classList.add('review-choice');
+          row.setAttribute('role', 'checkbox');
+          row.setAttribute('aria-checked', String(enabled));
+        }
+        const content = document.createElement('span');
         const rule = document.createElement('span');
-        rule.textContent = `${enabled ? '↶' : '↷'} ${hit.ruleName}`;
+        rule.textContent = expandable ? `${enabled ? '↶' : '↷'} ${hit.ruleName}` : hit.ruleName;
         const original = document.createElement(active ? 'del' : 'span');
         original.textContent = hit.original;
-        row.append(rule, document.createElement('br'), original);
+        content.append(rule, expandable ? document.createElement('br') : '　', original);
         if (active) {
           const mark = document.createElement('mark');
           mark.textContent = active.map((part) => part.replaced || '∅').join(' · ');
-          row.append(' → ', mark);
+          content.append(' → ', mark);
         }
+        row.append(content);
         if (row.dataset.entry === focusId) focus = row;
         return row;
       }),

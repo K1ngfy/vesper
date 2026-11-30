@@ -21,6 +21,11 @@ import {
   PRESET_HOST_CATEGORY,
   PRESET_SITES,
 } from '../core/presets';
+import {
+  ANTIGRAVITY_ORIGIN,
+  ANTIGRAVITY_EDITOR,
+  ANTIGRAVITY_EDITOR_PERMISSION,
+} from '../core/antigravity';
 import { getDetector } from '../core/detectors';
 import type { Scheme, SiteMode, SiteRule, SiteScope } from '../core/types';
 import type { UpdateState } from '../core/update';
@@ -332,6 +337,13 @@ export function hostToOrigins(host: string): string[] {
   return [`*://${base}/*`, `*://*.${base}/*`];
 }
 
+export function sitePermissionOrigins(host: string): string[] {
+  const origins = hostToOrigins(host);
+  if (normalizeHost(host) === urlToHost(ANTIGRAVITY_ORIGIN))
+    origins.push(ANTIGRAVITY_EDITOR_PERMISSION);
+  return origins;
+}
+
 /** 域名/通配模式校验：接受 example.com、*.example.com、*、localhost、合法 IPv4 与 [IPv6]；拒绝协议/路径及非法数值后缀 */
 export function isValidHostPattern(input: string): boolean {
   const v = input.trim().toLowerCase().replace(/\.$/, '');
@@ -362,13 +374,18 @@ export function getRemovableOrigins(
 ): string[] {
   if (currentScope === 'global') return [];
   const activeRemaining = remainingSites.filter((s) => s.enabled);
-  const stillNeeded = new Set(activeRemaining.flatMap((s) => hostToOrigins(s.host)));
+  const stillNeeded = new Set(activeRemaining.flatMap((s) => sitePermissionOrigins(s.host)));
   if (stillNeeded.has('*://*/*')) return [];
   const unsubsumedRemoving = removingSites.filter((rem) => {
     const remHost = normalizeHost(rem.host);
     return !activeRemaining.some((keep) => hostMatches(remHost, keep.host));
   });
   const candidates = new Set(unsubsumedRemoving.flatMap((s) => hostToOrigins(s.host)));
+  if (
+    removingSites.some((s) => normalizeHost(s.host) === urlToHost(ANTIGRAVITY_ORIGIN)) &&
+    !activeRemaining.some((s) => hostMatches(urlToHost(ANTIGRAVITY_EDITOR), s.host))
+  )
+    candidates.add(ANTIGRAVITY_EDITOR_PERMISSION);
   return [...candidates].filter((origin) => !stillNeeded.has(origin));
 }
 

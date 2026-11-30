@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   getRemovableOrigins,
+  sitePermissionOrigins,
   hostMatches,
   isValidHostPattern,
   validateImport,
@@ -85,6 +86,17 @@ describe('getRemovableOrigins', () => {
     schemeId: '',
     enabled,
     mode: 'preview',
+  });
+
+  it('Antigravity 授权包含编辑器，移除时保留其他站点仍使用的权限', () => {
+    const remote = site('remote', 'antigravity.google.com', true);
+    const google = site('google', '*.google.com', true);
+    const editor = site('editor', '*.usercontent.goog', true);
+    const origin = 'https://antigravity.static.usercontent.goog/*';
+    expect(sitePermissionOrigins(remote.host)).toContain(origin);
+    expect(sitePermissionOrigins(google.host)).not.toContain(origin);
+    expect(getRemovableOrigins([remote], [google], 'list')).toEqual([origin]);
+    expect(getRemovableOrigins([remote], [google, editor], 'list')).toEqual([]);
   });
 
   it('父级通配域名仍启用时不误撤销子域权限', () => {

@@ -17,12 +17,13 @@ import {
   getSites,
   saveSites,
   getUpdateState,
-  hostToOrigins,
+  sitePermissionOrigins,
   UPDATE_STATE_KEY,
   urlToHost,
 } from '@/src/storage';
 import { genId, normalizeHost } from '@/src/core/presets';
 import { t } from '@/src/i18n';
+import { ANTIGRAVITY_ORIGIN } from '@/src/core/antigravity';
 import Toggle from '@/src/ui/Toggle';
 import VesperLogo from '@/src/ui/VesperLogo';
 
@@ -184,14 +185,26 @@ export default function App() {
     try {
       const host = activeHost;
       if (!host) return;
-      const origins = hostToOrigins(siteState?.site?.host ?? host);
+      const remote = host === urlToHost(ANTIGRAVITY_ORIGIN);
+      const origins = sitePermissionOrigins(remote ? host : (siteState?.site?.host ?? host));
       const granted = await chrome.permissions.request({ origins });
       if (!granted) return;
       const sites = await getSites();
-      const existing = siteState?.site ?? sites.find((s) => normalizeHost(s.host) === host);
+      const exact = sites.find((s) => normalizeHost(s.host) === host);
+      const existing = remote ? exact : (siteState?.site ?? exact);
       const next: SiteRule[] = existing
         ? sites.map((s) => (s.id === existing.id ? { ...s, enabled: true } : s))
-        : [...sites, { id: genId(), host, schemeId: '', enabled: true, mode: 'preview' }];
+        : [
+            ...sites,
+            {
+              id: genId(),
+              host,
+              schemeId: siteState?.site?.schemeId ?? '',
+              enabled: true,
+              mode: siteState?.site?.mode ?? 'preview',
+              ...(remote && { category: 'ai' as const, name: 'Antigravity' }),
+            },
+          ];
       await saveSites(next);
       await sendMessage({ type: 'REFRESH_SITE_REGISTRATIONS' });
       await refreshSiteState();

@@ -24,6 +24,10 @@ VESPER 是一款浏览器扩展（Chrome / Edge，Manifest V3）：在文本粘�
 - 多条规则命中同一范围时，保留仍然有效的替换，必要时由重叠规则接替。接替范围被分割时，露出的重叠片段使用 `[MASKED]` 保护。确认粘贴和复制都使用当前审阅结果。
 - 工作台和侧边栏的模式按钮位于两个内容框之间。滚动任意一侧会按对应文本位置同步另一侧。
 
+### Antigravity Remote Control
+
+打开 agy-cli 提供的 `https://antigravity.google.com/r/…` 会话链接。在名单模式下，首次使用时点击 VESPER 弹窗的「在此站点启用」，授权会话页面及其编辑器域名 `antigravity.static.usercontent.goog`。编辑器内的粘贴使用当前会话站点的方案和拦截模式。
+
 ## 安装
 
 ### 方式一：下载打包好的扩展（普通用户）

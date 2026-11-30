@@ -23,7 +23,7 @@ import {
   saveSites,
   getSettings,
   updateSettings,
-  hostToOrigins,
+  sitePermissionOrigins,
   isValidHostPattern,
 } from '../../storage';
 import { t } from '../../i18n';
@@ -184,7 +184,7 @@ export default function SitesTab() {
         Promise.all(
           currentSites.map(async (site) =>
             (await chrome.permissions
-              .contains({ origins: hostToOrigins(site.host) })
+              .contains({ origins: sitePermissionOrigins(site.host) })
               .catch(() => false))
               ? site.id
               : null,
@@ -287,7 +287,7 @@ export default function SitesTab() {
     const enable = !site.enabled || !grantedSites.has(site.id);
     const next = sitesRef.current.map((s) => (s.id === site.id ? { ...s, enabled: enable } : s));
     if (enable) {
-      const origins = hostToOrigins(site.host);
+      const origins = sitePermissionOrigins(site.host);
       const granted = await chrome.permissions.request({ origins }).catch(() => false);
       if (!granted) {
         showNoticeMessage(t.options.permissionDenied, 'error');
@@ -398,7 +398,7 @@ export default function SitesTab() {
       clearSelection();
       return;
     }
-    const origins = Array.from(new Set(targets.flatMap((s) => hostToOrigins(s.host))));
+    const origins = Array.from(new Set(targets.flatMap((s) => sitePermissionOrigins(s.host))));
     const granted = await chrome.permissions.request({ origins }).catch(() => false);
     if (!granted) {
       showNoticeMessage(t.options.permissionDenied, 'error');
