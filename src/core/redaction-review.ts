@@ -1,0 +1,178 @@
+import type { DesensitizeResult, Hit } from './types';
+
+export const REVIEW_PAGE_SIZE = 50;
+
+export interface ReviewEntry {
+  id: number;
+  hit: Hit;
+  primary: boolean;
+}
+
+export interface ReviewRule {
+  id: string;
+  name: string;
+  count: number;
+}
+
+const end = (hit: Hit) => hit.sourceIndex + hit.original.length;
+
+/** One review per engine result. IDs remain stable across pages and edits. */
+export class RedactionReview {
+  readonly entries: ReviewEntry[];
+  readonly rules: ReviewRule[];
+  readonly disabledRules = new Set<string>();
+  readonly disabledEntries = new Set<number>();
+  readonly active = new Map<number, Hit[]>();
+  result: DesensitizeResult;
+
+  constructor(
+    private readonly text: string,
+    private readonly initial: DesensitizeResult,
+  ) {
+    this.result = initial;
+    const groups = new Map<string, ReviewRule>();
+    this.entries = initial.hits
+      .map((hit, id) => ({ hit, id, primary: true }))
+      .concat(
+        (initial.alternatives ?? []).map((hit, offset) => ({
+          hit,
+          id: initial.hits.length + offset,
+          primary: false,
+        })),
+      )
+      .sort((a, b) => a.hit.sourceIndex - b.hit.sourceIndex);
+    for (const { hit, id, primary } of this.entries) {
+      const rule = groups.get(hit.ruleId) ?? { id: hit.ruleId, name: hit.ruleName, count: 0 };
+      rule.count++;
+      groups.set(hit.ruleId, rule);
+      if (primary) this.active.set(id, [hit]);
+    }
+    this.rules = [...groups.values()];
+  }
+
+  toggleEntry(id: number): void {
+    const entry = this.entriesById(id);
+    if (!entry || this.disabledRules.has(entry.ruleId)) return;
+    this.toggle(this.disabledEntries, id);
+    this.update();
+  }
+
+  toggleRule(id: string): void {
+    this.toggle(this.disabledRules, id);
+    this.update();
+  }
+
+  private entriesById(id: number): Hit | undefined {
+    return id < this.initial.hits.length
+      ? this.initial.hits[id]
+      : this.initial.alternatives?.[id - this.initial.hits.length];
+  }
+
+  private toggle<T>(set: Set<T>, id: T): void {
+    if (!set.delete(id)) set.add(id);
+  }
+
+  private update(): void {
+    const retained: ReviewEntry[] = [];
+    const removed: Hit[] = [];
+    const candidates: ReviewEntry[] = [];
+    for (const entry of this.entries) {
+      const enabled =
+        !this.disabledEntries.has(entry.id) && !this.disabledRules.has(entry.hit.ruleId);
+      if (entry.primary) {
+        if (enabled) retained.push(entry);
+        else removed.push(entry.hit);
+      } else if (enabled) {
+        candidates.push(entry);
+      }
+    }
+
+    this.active.clear();
+    if (!removed.length) {
+      this.result = this.initial;
+      for (const { id, hit } of retained) this.active.set(id, [hit]);
+      return;
+    }
+
+    // Keep existing replacements. Where undo newly exposes a competing match,
+    // use that match's replacement or mask its uncovered fragments outright.
+    const edits = retained.slice();
+    let removedIndex = 0;
+    let retainedIndex = 0;
+    let coveredUntil = 0;
+    for (const entry of candidates) {
+      const { hit } = entry;
+      const limit = end(hit);
+      while (removed[removedIndex] && end(removed[removedIndex]!) <= hit.sourceIndex)
+        removedIndex++;
+      if (!removed[removedIndex] || removed[removedIndex]!.sourceIndex >= limit) continue;
+
+      let start = Math.max(hit.sourceIndex, coveredUntil);
+      while (retained[retainedIndex] && end(retained[retainedIndex]!.hit) <= start) retainedIndex++;
+      for (let i = retainedIndex; start < limit; i++) {
+        const next = retained[i]?.hit;
+        const stop = Math.min(next?.sourceIndex ?? limit, limit);
+        if (stop > start) {
+          const whole = start === hit.sourceIndex && stop === limit;
+          edits.push(
+            whole
+              ? entry
+              : {
+                  ...entry,
+                  hit: {
+                    ...hit,
+                    sourceIndex: start,
+                    original: this.text.slice(start, stop),
+                    replaced: '[MASKED]',
+                    reversible: false,
+                  },
+                },
+          );
+        }
+        if (!next || next.sourceIndex >= limit) break;
+        start = end(next);
+      }
+      coveredUntil = Math.max(coveredUntil, limit);
+    }
+    edits.sort((a, b) => a.hit.sourceIndex - b.hit.sourceIndex);
+
+    const chunks: string[] = [];
+    const hits: Hit[] = [];
+    const mapping = new Map<string, string>();
+    const ambiguous = new Set<string>();
+    let cursor = 0;
+    let length = 0;
+    for (const { id, hit, primary } of edits) {
+      chunks.push(this.text.slice(cursor, hit.sourceIndex), hit.replaced);
+      length += hit.sourceIndex - cursor;
+      const positioned = { ...hit, index: length };
+      hits.push(positioned);
+      const instances = this.active.get(id);
+      if (instances) instances.push(positioned);
+      else this.active.set(id, [positioned]);
+      cursor = end(hit);
+      length += hit.replaced.length;
+      const mappedInitially =
+        Object.hasOwn(this.initial.mapping, hit.replaced) &&
+        this.initial.mapping[hit.replaced] === hit.original;
+      const reversible = primary ? mappedInitially : hit.reversible;
+      if (
+        !reversible ||
+        (mapping.has(hit.replaced) && mapping.get(hit.replaced) !== hit.original)
+      ) {
+        mapping.delete(hit.replaced);
+        ambiguous.add(hit.replaced);
+      } else if (hit.replaced && !ambiguous.has(hit.replaced)) {
+        mapping.set(hit.replaced, hit.original);
+      }
+    }
+    chunks.push(this.text.slice(cursor));
+    this.result = {
+      output: chunks.join(''),
+      hits,
+      mapping: Object.fromEntries(mapping),
+      durationMs: this.initial.durationMs,
+      hitCount: this.active.size,
+    };
+  }
+}

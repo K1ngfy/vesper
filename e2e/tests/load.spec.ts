@@ -59,8 +59,9 @@ test('核心场景：工作台输入 fixture 文本得到脱敏结果', async ({
   await textarea.fill('联系张三（zhangsan@acme-tech.com，13812345678）');
 
   // 防抖 150ms 后结果区出现占位符
-  await expect(page.getByText('[EMAIL_1]')).toBeVisible({ timeout: 5000 });
-  await expect(page.getByText('[PHONE_1]')).toBeVisible();
+  const output = page.getByTestId('workbench-pane-output').locator('.vesper-scroll-text');
+  await expect(output.getByText('[EMAIL_1]')).toBeVisible({ timeout: 5000 });
+  await expect(output.getByText('[PHONE_1]')).toBeVisible();
 });
 
 test('种子数据就绪：默认方案与预置站点已写入', async ({ extCtx, extensionId }) => {
@@ -124,6 +125,9 @@ test('侧边栏采用上下布局，工作台采用左右布局，且脱敏/还�
   const wbOutBox = (await wbPage.getByTestId('workbench-pane-output').boundingBox())!;
   expect(wbOutBox.x).toBeGreaterThan(wbInBox.x + wbInBox.width - 4);
   expect(Math.abs(wbInBox.y - wbOutBox.y)).toBeLessThan(4);
+  const wbSwitch = (await wbPage.getByTestId('workbench-mode-switch').boundingBox())!;
+  expect(wbSwitch.x).toBeGreaterThanOrEqual(wbInBox.x + wbInBox.width - 1);
+  expect(wbSwitch.x + wbSwitch.width).toBeLessThanOrEqual(wbOutBox.x + 1);
 
   await wbPage.locator('textarea').first().fill('邮箱 zhangsan@acme.com 测试');
   const safeMark = wbPage.locator('mark.vesper-mark-safe').first();
@@ -141,6 +145,9 @@ test('侧边栏采用上下布局，工作台采用左右布局，且脱敏/还�
   const spOutBox = (await spPage.getByTestId('workbench-pane-output').boundingBox())!;
   expect(Math.abs(spInBox.x - spOutBox.x)).toBeLessThan(4);
   expect(spOutBox.y).toBeGreaterThan(spInBox.y + spInBox.height - 4);
+  const spSwitch = (await spPage.getByTestId('workbench-mode-switch').boundingBox())!;
+  expect(spSwitch.y).toBeGreaterThanOrEqual(spInBox.y + spInBox.height - 1);
+  expect(spSwitch.y + spSwitch.height).toBeLessThanOrEqual(spOutBox.y + 1);
 
   // 切到还原模式验证仍为上下布局且高亮为淡红色
   await spPage.getByRole('button', { name: '还原模式' }).click();
@@ -227,4 +234,138 @@ test('Popup 点击「侧边栏」在同步用户手势内打开原生侧边栏�
       chrome.storage.session.remove(['vesper:nativeSidePanelBroken', 'vesper:fallbackWindowId']),
     ]),
   );
+});
+
+test('工作台按实例撤销，高亮、规则标签与剪贴板保持一致', async ({ extCtx, extensionId }) => {
+  const page = await extCtx.newPage();
+  await page.goto(`chrome-extension://${extensionId}/workbench.html`);
+  await extCtx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const input = page.locator('textarea');
+  const result = page.locator('div.vesper-scroll-text');
+  await input.fill('前 a@example.com 中 a@example.com 后');
+  const marks = result.locator('mark.vesper-mark-safe');
+  await expect(marks).toHaveCount(2);
+  await marks.first().click();
+  await expect(marks).toHaveCount(1);
+  await expect(result).toContainText('前 a@example.com 中 [EMAIL_1] 后');
+  await page.getByRole('button', { name: '复制结果' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    '前 a@example.com 中 [EMAIL_1] 后',
+  );
+  const tag = page.locator('.review-tag').first();
+  await tag.click();
+  await expect(marks).toHaveCount(0);
+  await tag.click();
+  await expect(marks).toHaveCount(1);
+  await result.locator('mark.vesper-mark-excluded').click();
+  await expect(marks).toHaveCount(2);
+  await page.close();
+});
+
+test('侧边栏按文本位置双向滚动，布局变窄后仍对齐', async ({ extCtx, extensionId }) => {
+  const page = await extCtx.newPage();
+  await page.setViewportSize({ width: 380, height: 660 });
+  await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  const input = page.locator('textarea');
+  const output = page.locator('div.vesper-scroll-text');
+  const text = Array.from(
+    { length: 170 },
+    (_, i) => `${String(i).padStart(3, '0')} ${'a'.repeat(32)}@${'b'.repeat(30)}.com`,
+  ).join('\n');
+  await input.fill(text);
+  const mark = output.locator('mark').nth(77);
+  await expect(mark).toHaveText('[EMAIL_1]');
+  const markerTop = () =>
+    mark.evaluate(
+      (el) =>
+        el.getBoundingClientRect().top - el.closest('.overflow-auto')!.getBoundingClientRect().top,
+    );
+  const lineHeight = () =>
+    input.evaluate((el, lines) => {
+      const style = getComputedStyle(el);
+      return (
+        (el.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / lines
+      );
+    }, 170);
+  const wideLineHeight = await lineHeight();
+  expect(wideLineHeight).toBeGreaterThan(20);
+  await input.evaluate((el, top) => {
+    el.scrollTop = top;
+  }, 77 * wideLineHeight);
+  await expect.poll(markerTop).toBeLessThan(60);
+  await expect.poll(markerTop).toBeGreaterThan(-30);
+
+  await page.setViewportSize({ width: 270, height: 660 });
+  const narrowLineHeight = await lineHeight();
+  expect(narrowLineHeight).toBeGreaterThanOrEqual(wideLineHeight);
+  const target = output.locator('mark').nth(115);
+  await target.evaluate((el) => {
+    const pane = el.closest<HTMLElement>('.overflow-auto')!;
+    pane.scrollTop += el.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+  });
+  await expect
+    .poll(() => input.evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(115 * narrowLineHeight - 80);
+  await expect
+    .poll(() => input.evaluate((el) => el.scrollTop))
+    .toBeLessThan(115 * narrowLineHeight + 80);
+  await page.close();
+});
+
+test('扩展引擎通过多段消息回传全部长命中', async ({ extCtx, extensionId }) => {
+  const page = await extCtx.newPage();
+  await page.goto(`chrome-extension://${extensionId}/workbench.html`);
+  const sample = '秘密'.repeat(200);
+  const input = (sample + '\n').repeat(1500);
+  const result = await page.evaluate(
+    async ({ sample, input }) => {
+      await chrome.runtime.sendMessage({ type: 'ENSURE_ENGINE' });
+      const port = chrome.runtime.connect({ name: 'vesper-engine' });
+      return await new Promise<{ chunks: number; count: number; last: string; tail: string }>(
+        (resolve, reject) => {
+          const chunks: string[] = [];
+          port.onDisconnect.addListener(() => reject(new Error('engine disconnected')));
+          port.onMessage.addListener(({ chunk, done }) => {
+            chunks.push(chunk);
+            if (!done) return;
+            const { output, hits } = JSON.parse(chunks.join(''));
+            resolve({
+              chunks: chunks.length,
+              count: hits.length,
+              last: hits.at(-1).original,
+              tail: output.slice(-8),
+            });
+            port.disconnect();
+          });
+          port.postMessage({
+            text: input,
+            mode: 'preview',
+            scheme: {
+              enabled: true,
+              rules: [
+                {
+                  id: 'long',
+                  name: 'long',
+                  enabled: true,
+                  type: 'keyword',
+                  pattern: sample,
+                  mode: 'fixed',
+                  replacement: '[X]',
+                },
+              ],
+            },
+          });
+        },
+      );
+    },
+    { sample, input },
+  );
+  expect(result).toEqual({
+    chunks: expect.any(Number),
+    count: 1500,
+    last: sample,
+    tail: '[X]\n[X]\n',
+  });
+  expect(result.chunks).toBeGreaterThan(1);
+  await page.close();
 });

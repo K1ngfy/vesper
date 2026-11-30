@@ -125,7 +125,12 @@ function expandTemplate(template: string, args: unknown[]): string {
   });
 }
 
-export function desensitize(text: string, scheme: Scheme, strict = false): DesensitizeResult {
+export function desensitize(
+  text: string,
+  scheme: Scheme,
+  strict = false,
+  review = false,
+): DesensitizeResult {
   const start = Date.now();
   if (!text || !scheme?.enabled) {
     return { output: text ?? '', hits: [], mapping: {}, durationMs: 0 };
@@ -140,7 +145,7 @@ export function desensitize(text: string, scheme: Scheme, strict = false): Desen
       })
     : text;
   const hits: Hit[] = [];
-  const finals: string[] = []; // hitIndex -> 最终替换文本
+  const alternatives: Hit[] = [];
   const mapping = new Map<string, string>();
   const ambiguous = new Set<string>();
 
@@ -159,43 +164,55 @@ export function desensitize(text: string, scheme: Scheme, strict = false): Desen
       continue;
     }
 
+    function replacement(original: string, args: unknown[]): string {
+      let finalText: string;
+      switch (rule.mode) {
+        case 'fixed': {
+          finalText =
+            rule.type === 'regex' ? expandTemplate(rule.replacement, args) : rule.replacement;
+          break;
+        }
+        case 'numbered': {
+          const cached = numberedCache.get(original);
+          if (cached != null) {
+            finalText = cached;
+          } else {
+            counter += 1;
+            const template =
+              rule.replacement ||
+              (rule.type === 'builtin' ? getDetector(rule.pattern)?.defaultReplacement : '') ||
+              '[MASKED_n]';
+            finalText = template.replace(NUMBER_SLOT_RE, String(counter));
+            numberedCache.set(original, finalText);
+          }
+          break;
+        }
+        case 'mask': {
+          finalText = maskValue(original, rule.maskKeep, rule.maskKeepDomain);
+          break;
+        }
+      }
+
+      return finalText;
+    }
+
+    function captureOffset(group: number | undefined, args: unknown[]): number {
+      return group === undefined
+        ? 0
+        : args
+            .slice(1, group)
+            .reduce<number>((length, value) => length + String(value ?? '').length, 0);
+    }
+
+    const mayHideMatches = hits.length > 0 || literals.length > 0 || compiled.length > 1;
     for (const { regex, group } of compiled) {
       regex.lastIndex = 0;
       current = current.replace(regex, (...args: unknown[]) => {
         const full = args[0] as string;
-        // 双保险：命中片段含内部令牌（已被前序规则替换过）→ 原样返回
         if (TOKEN_CHAR.test(full)) return full;
-
-        const original = group != null ? (args[group] as string) : full;
-        if (original == null || original === '') return full;
-
-        let finalText: string;
-        switch (rule.mode) {
-          case 'fixed': {
-            finalText =
-              rule.type === 'regex' ? expandTemplate(rule.replacement, args) : rule.replacement;
-            break;
-          }
-          case 'numbered': {
-            const cached = numberedCache.get(original);
-            if (cached != null) {
-              finalText = cached;
-            } else {
-              counter += 1;
-              const template =
-                rule.replacement ||
-                (rule.type === 'builtin' ? getDetector(rule.pattern)?.defaultReplacement : '') ||
-                '[MASKED_n]';
-              finalText = template.replace(NUMBER_SLOT_RE, String(counter));
-              numberedCache.set(original, finalText);
-            }
-            break;
-          }
-          case 'mask': {
-            finalText = maskValue(original, rule.maskKeep, rule.maskKeepDomain);
-            break;
-          }
-        }
+        const original = args[group ?? 0] as string | undefined;
+        if (!original) return full;
+        const finalText = replacement(original, args);
 
         // 还原映射：仅 numbered / fixed 且可逆（文档 4.7）；mask 不可逆不入表
         if (rule.mode !== 'mask' && finalText && !ambiguous.has(finalText)) {
@@ -214,20 +231,49 @@ export function desensitize(text: string, scheme: Scheme, strict = false): Desen
           original,
           replaced: finalText,
           index: -1, // 最终 pass 统一回填
+          sourceIndex: -1,
         });
-        finals.push(finalText);
         const token = encodeToken(literals.length + hitIndex);
 
         if (group != null) {
           // 部分替换：只换掉捕获组，保留前后文
           // Built-in capture groups replace a value after the preceding prefix groups.
-          const offset = args
-            .slice(1, group)
-            .reduce<number>((length, value) => length + String(value ?? '').length, 0);
+          const offset = captureOffset(group, args);
           return full.slice(0, offset) + token + full.slice(offset + original.length);
         }
         return token;
       });
+    }
+    // Scan the original once per pattern so rules hidden by an earlier token can
+    // protect the same region if the winning instance is later excluded.
+    if (review && mayHideMatches) {
+      // A lookaround may capture text outside the replacement span. On the original
+      // text that capture could contain a value still protected by another rule.
+      const externalCapture =
+        rule.type === 'regex' &&
+        rule.mode === 'fixed' &&
+        /\(\?<?[=!]/.test(rule.pattern) &&
+        /\$(?:\d|<)/.test(rule.replacement);
+      for (const { regex, group } of compiled) {
+        regex.lastIndex = 0;
+        text.replace(regex, (...args: unknown[]) => {
+          const full = args[0] as string;
+          const original = args[group ?? 0] as string | undefined;
+          if (!original || TOKEN_CHAR.test(full)) return full;
+          const hasNamedGroups = typeof args.at(-1) === 'object';
+          const offset = args.at(hasNamedGroups ? -3 : -2) as number;
+          alternatives.push({
+            ruleId: rule.id,
+            ruleName: rule.name,
+            original,
+            replaced: externalCapture ? '[MASKED]' : replacement(original, args),
+            sourceIndex: offset + captureOffset(group, args),
+            index: -1,
+            reversible: !externalCapture && rule.mode !== 'mask',
+          });
+          return full;
+        });
+      }
     }
   }
 
@@ -238,6 +284,7 @@ export function desensitize(text: string, scheme: Scheme, strict = false): Desen
   // 统一回填：令牌 → 最终占位符，同时计算每个命中在输出中的下标
   const chunks: string[] = [];
   let outputLength = 0;
+  let sourceLength = 0;
   let last = 0;
   TOKEN_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -248,15 +295,20 @@ export function desensitize(text: string, scheme: Scheme, strict = false): Desen
       const prefix = current.slice(last, m.index);
       chunks.push(prefix);
       outputLength += prefix.length;
+      sourceLength += prefix.length;
     }
     if (index < literals.length) {
       const lit = literals[index]!;
       chunks.push(lit);
       outputLength += lit.length;
+      sourceLength += lit.length;
     } else {
       const hitIndex = index - literals.length;
-      hits[hitIndex]!.index = outputLength;
-      const rep = finals[hitIndex]!;
+      const hit = hits[hitIndex]!;
+      hit.index = outputLength;
+      hit.sourceIndex = sourceLength;
+      sourceLength += hit.original.length;
+      const rep = hit.replaced;
       chunks.push(rep);
       outputLength += rep.length;
     }
@@ -266,7 +318,22 @@ export function desensitize(text: string, scheme: Scheme, strict = false): Desen
   const output = chunks.join('');
 
   hits.sort((a, b) => a.index - b.index);
-  return { output, hits, mapping: Object.fromEntries(mapping), durationMs: Date.now() - start };
+  const identity = (hit: Hit) => JSON.stringify([hit.ruleId, hit.sourceIndex, hit.original.length]);
+  const seen = new Set(alternatives.length ? hits.map(identity) : []);
+  return {
+    output,
+    hits,
+    mapping: Object.fromEntries(mapping),
+    durationMs: Date.now() - start,
+    ...(review && {
+      alternatives: alternatives.filter((hit) => {
+        const key = identity(hit);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }),
+    }),
+  };
 }
 
 /** 快捷切换规则替换方式时，自动补全空替换文本或同步默认占位符（如 [EMAIL_n] ↔ [EMAIL]） */

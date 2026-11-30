@@ -163,10 +163,6 @@ const WORKER_THRESHOLD = 12 * 1024;
 const MAX_PASTE_CHARS = 15 * 1024 * 1024;
 const MIN_PROCESSING_DISPLAY_MS = 300;
 
-function totalHits(res: DesensitizeResult): number {
-  return res.hitCount ?? res.hits.length;
-}
-
 function sameClipboardText(a: string, b: string): boolean {
   return a === b || a.replace(/\r\n?/g, '\n') === b.replace(/\r\n?/g, '\n');
 }
@@ -175,6 +171,7 @@ function desensitizeInExtension(
   text: string,
   scheme: Scheme,
   signal: AbortSignal,
+  mode: SiteRule['mode'],
 ): Promise<DesensitizeResult> {
   return new Promise((resolve, reject) => {
     let port: chrome.runtime.Port | undefined;
@@ -200,18 +197,29 @@ function desensitizeInExtension(
         if (!ready) throw new Error('engine-unavailable');
         port = chrome.runtime.connect({ name: ENGINE_PORT });
         port.onDisconnect.addListener(() => fail(new Error('engine-disconnected')));
-        port.onMessage.addListener((result: DesensitizeResult) => {
+        const chunks: string[] = [];
+        port.onMessage.addListener(({ chunk, done }: { chunk: string; done: boolean }) => {
           if (settled) return;
-          resolve(result);
-          finish();
+          chunks.push(chunk);
+          if (!done) return;
+          try {
+            resolve(JSON.parse(chunks.join('')) as DesensitizeResult);
+            finish();
+          } catch (error) {
+            fail(error);
+          }
         });
-        port.postMessage({ text, scheme });
+        port.postMessage({ text, scheme, mode });
       })
       .catch(fail);
   });
 }
 
-async function runPasteEngine(text: string, scheme: Scheme): Promise<DesensitizeResult> {
+async function runPasteEngine(
+  text: string,
+  scheme: Scheme,
+  mode: SiteRule['mode'],
+): Promise<DesensitizeResult> {
   const close = showProcessing();
   const controller = new AbortController();
   processing = controller;
@@ -220,7 +228,7 @@ async function runPasteEngine(text: string, scheme: Scheme): Promise<Desensitize
   // A warm worker can finish before the browser paints the modal.
   const visibleUntil = performance.now() + MIN_PROCESSING_DISPLAY_MS;
   try {
-    return await desensitizeInExtension(text, scheme, signal);
+    return await desensitizeInExtension(text, scheme, signal, mode);
   } finally {
     const remaining = visibleUntil - performance.now();
     if (!signal.aborted && remaining > 0 && document.visibilityState === 'visible') {
@@ -273,7 +281,9 @@ function handleIntercept(text: string | undefined, event: Event, adapter: Adapte
     current.scheme.rules.some((r) => r.enabled && r.type === 'regex');
   let result: DesensitizeResult | undefined;
   try {
-    result = asyncEngine ? undefined : desensitize(text, current.scheme, true);
+    result = asyncEngine
+      ? undefined
+      : desensitize(text, current.scheme, true, current.site.mode === 'preview');
   } catch {
     // Retry in the extension worker and surface a failure if it cannot complete.
   }
@@ -284,17 +294,17 @@ function handleIntercept(text: string | undefined, event: Event, adapter: Adapte
     warnController?.abort();
     warnController = undefined;
     if (result) {
-      const count = totalHits(result);
+      const count = result.hits.length;
       if (count > 0) showToast(t.content.toastWarn(count), { variant: 'warning' });
       return;
     }
     const controller = new AbortController();
     warnController = controller;
-    void desensitizeInExtension(text, current.scheme, controller.signal)
+    void desensitizeInExtension(text, current.scheme, controller.signal, 'warn-only')
       .then((res) => {
         if (warnController !== controller) return;
         warnController = undefined;
-        const count = totalHits(res);
+        const count = res.hitCount ?? res.hits.length;
         if (count > 0) showToast(t.content.toastWarn(count), { variant: 'warning' });
       })
       .catch(() => {
@@ -321,10 +331,10 @@ async function processPaste(
   const mode = current.site.mode;
   let awaitingConfirmation = false;
   try {
-    const res = result ?? (await runPasteEngine(original, current.scheme));
+    const res = result ?? (await runPasteEngine(original, current.scheme, mode));
     if (result) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     if (!isCurrent()) return;
-    const hitCount = totalHits(res);
+    const hitCount = res.hitCount ?? res.hits.length;
     if (hitCount === 0 || mode === 'warn-only') {
       const outcome = await insertOrCopy(insertion, original, false, isCurrent);
       if (outcome === 'inserted' && isCurrent() && hitCount > 0) {
@@ -337,9 +347,9 @@ async function processPaste(
         insertion.release();
         if (releasePreview === release) releasePreview = undefined;
       };
-      showPreview(res, {
-        onConfirm: () => {
-          void applyDesensitized(insertion, res, current.scheme.id, isCurrent).finally(release);
+      showPreview(original, res, {
+        onConfirm: (edited) => {
+          void applyDesensitized(insertion, edited, current.scheme.id, isCurrent).finally(release);
         },
         onPasteOriginal: () => {
           void insertOrCopy(insertion, original, false, isCurrent).finally(release);
@@ -435,7 +445,7 @@ async function applyDesensitized(
   if (outcome === 'inserted') {
     const undo = insertion.getUndo();
     showToast(
-      t.content.toastDesensitized(totalHits(res)),
+      t.content.toastDesensitized(res.hitCount ?? res.hits.length),
       undo
         ? { variant: 'success', onUndo: undo.undo, onDismiss: undo.dispose }
         : { variant: 'success' },

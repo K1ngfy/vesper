@@ -54,3 +54,53 @@ body {
   border-bottom: 1px solid var(--vesper-mark-restore-border);
   cursor: help;
 }
+
+.vesper-scroll-text,
+.vesper-scroll-mirror {
+  font: 0.875rem / 1.25rem var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 8;
+}
+
+.vesper-scroll-mirror {
+  position: fixed;
+  top: 0;
+  left: -100000px;
+  box-sizing: border-box;
+  visibility: hidden;
+  padding: 0 0.75rem;
+  pointer-events: none;
+}
+
+.vesper-scroll-text .vesper-mark {
+  border: 0;
+  padding: 0;
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+
+.vesper-scroll-text [role='button'].vesper-mark {
+  cursor: pointer;
+}
+
+.vesper-review-panel {
+  flex: none;
+  max-height: 36%;
+  overflow: auto;
+  padding: 0.35rem 0.75rem;
+  border-top: 1px solid var(--vesper-border);
+  font-size: 0.75rem;
+}
+
+.vesper-review-panel .review-rows {
+  max-height: 8rem;
+  overflow: auto;
+}
+
+.vesper-scroll-text .vesper-mark-excluded {
+  background: transparent;
+  color: inherit;
+  text-decoration: underline dotted;
+}
