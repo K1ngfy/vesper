@@ -9,6 +9,12 @@
  * 站点停用或权限被收回时同步注销。
  */
 import {
+  ANTIGRAVITY_ORIGIN,
+  ANTIGRAVITY_EDITOR,
+  ANTIGRAVITY_EDITOR_MATCH,
+  ANTIGRAVITY_EDITOR_PERMISSION,
+} from '@/src/core/antigravity';
+import {
   ensureSeeded,
   findSiteByUrl,
   getActiveScheme,
@@ -483,7 +489,29 @@ async function doSyncRegistrations(): Promise<void> {
       ];
     }),
   );
-  const desired = new Map(permitted.flat().map((script) => [script.id, script] as const));
+  const desired = new Map<string, chrome.scripting.RegisteredContentScript & { matches: string[] }>(
+    permitted.flat().map((script) => [script.id, script]),
+  );
+  const remoteSite = await findSiteByUrl(ANTIGRAVITY_ORIGIN);
+  const remoteEnabled =
+    settings?.siteScope === 'global'
+      ? !(settings.excludeHosts ?? []).some((h) =>
+          [ANTIGRAVITY_ORIGIN, ANTIGRAVITY_EDITOR].some((url) => hostMatches(urlToHost(url), h)),
+        ) && desired.has('vesper-global')
+      : remoteSite?.enabled && desired.has('vesper-site-' + remoteSite.id);
+  if (
+    remoteEnabled &&
+    (await chrome.permissions.contains({ origins: [ANTIGRAVITY_EDITOR_PERMISSION] }))
+  ) {
+    desired.set('vesper-antigravity-editor', {
+      id: 'vesper-antigravity-editor',
+      matches: [ANTIGRAVITY_EDITOR_MATCH],
+      js: ['content-scripts/content.js'],
+      runAt: 'document_start',
+      world: 'ISOLATED',
+      allFrames: true,
+    });
+  }
   const removed: string[] = [];
   for (const script of existing) {
     if (!script.id.startsWith('vesper-')) continue;
@@ -491,7 +519,8 @@ async function doSyncRegistrations(): Promise<void> {
     if (
       next &&
       (script.world ?? 'ISOLATED') === next.world &&
-      script.js?.[0] === next.js[0] &&
+      Boolean(script.allFrames) === Boolean(next.allFrames) &&
+      script.js?.[0] === next.js?.[0] &&
       next.matches.length === script.matches?.length &&
       next.matches.every((pattern) => script.matches!.includes(pattern))
     ) {
@@ -501,10 +530,44 @@ async function doSyncRegistrations(): Promise<void> {
     }
   }
   if (removed.length) await chrome.scripting.unregisterContentScripts({ ids: removed });
+  let activateRemote = false;
   for (const script of desired.values()) {
-    await chrome.scripting.registerContentScripts([script]).catch(() => {
+    try {
+      await chrome.scripting.registerContentScripts([script]);
+      if (script.id === 'vesper-antigravity-editor') activateRemote = true;
+    } catch {
       console.warn('[VESPER] 站点内容脚本注册失败');
-    });
+    }
+  }
+  // Registering at document_start only covers future navigations. Activate frames
+  // already mounted in an open Remote Control tab when permission was granted.
+  if (activateRemote) {
+    const tabs = await chrome.tabs.query({ url: ANTIGRAVITY_ORIGIN + '/*', discarded: false });
+    await Promise.all(
+      tabs.map(async (tab) => {
+        if (tab.id == null) return;
+        try {
+          const frames = await chrome.scripting.executeScript({
+            target: { tabId: tab.id, allFrames: true },
+            func: (origin: string) =>
+              window !== window.top &&
+              location.origin === origin &&
+              location.pathname.startsWith('/web/'),
+            args: [ANTIGRAVITY_EDITOR],
+          });
+          const documentIds = frames
+            .filter((frame) => frame.result)
+            .map((frame) => frame.documentId);
+          if (documentIds.length)
+            await chrome.scripting.executeScript({
+              target: { tabId: tab.id, documentIds },
+              files: ['content-scripts/content.js'],
+            });
+        } catch {
+          // A tab or editor document can close while permissions are being updated.
+        }
+      }),
+    );
   }
 }
 
@@ -605,7 +668,15 @@ export default defineBackground(() => {
           return;
         }
         case 'GET_SITE_STATE': {
-          const host = urlToHost(msg.url);
+          let policyUrl = msg.url;
+          const editorFrame =
+            sender.frameId && sender.url?.startsWith(ANTIGRAVITY_EDITOR + '/web/');
+          if (editorFrame) {
+            if (!sender.tab?.url?.startsWith(ANTIGRAVITY_ORIGIN + '/'))
+              return { status: 'unconfigured' };
+            policyUrl = sender.tab.url;
+          }
+          const host = urlToHost(policyUrl);
           if (!host) return { status: 'unconfigured' } satisfies SiteStateResponse;
           const settings = await getSettings();
           // 总开关关闭：仍返回站点信息供 Popup 展示，但状态为 disabled
@@ -613,7 +684,7 @@ export default defineBackground(() => {
             if ((settings.siteScope ?? 'list') === 'global') {
               return { status: 'disabled' } satisfies SiteStateResponse;
             }
-            const site = await findSiteByUrl(msg.url);
+            const site = await findSiteByUrl(policyUrl);
             return (
               site ? { status: 'disabled', site } : { status: 'unconfigured' }
             ) satisfies SiteStateResponse;
@@ -622,7 +693,11 @@ export default defineBackground(() => {
 
           if (scope === 'global') {
             // 全局模式：排除名单内的 host 不拦截
-            const excluded = (settings?.excludeHosts ?? []).some((eh) => hostMatches(host, eh));
+            const excluded = (settings?.excludeHosts ?? []).some(
+              (eh) =>
+                hostMatches(host, eh) ||
+                (editorFrame && hostMatches(urlToHost(ANTIGRAVITY_EDITOR), eh)),
+            );
             if (excluded) {
               return { status: 'disabled' } satisfies SiteStateResponse;
             }
@@ -660,10 +735,13 @@ export default defineBackground(() => {
           }
 
           // list 模式：按 URL 命中的站点规则判定
-          const site = await findSiteByUrl(msg.url);
+          const site = await findSiteByUrl(policyUrl);
           if (!site) return { status: 'unconfigured' } satisfies SiteStateResponse;
           if (!site.enabled) return { status: 'disabled', site } satisfies SiteStateResponse;
           const siteOrigins = hostToOrigins(site.host);
+          if (policyUrl.startsWith(ANTIGRAVITY_ORIGIN + '/')) {
+            siteOrigins.push(ANTIGRAVITY_EDITOR_PERMISSION);
+          }
           const granted = await chrome.permissions.contains({ origins: siteOrigins });
           if (!granted) return { status: 'no-permission', site } satisfies SiteStateResponse;
           const schemes = await getSchemes();
