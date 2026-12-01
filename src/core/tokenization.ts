@@ -1,3 +1,4 @@
+import { DETECTOR_LIST, getDetector } from './detectors';
 import type { Hit, Rule, Scheme } from './types';
 
 export interface StableToken {
@@ -13,8 +14,12 @@ export interface TokenAllocator {
 export type TokenGenerator = (kind: string) => string;
 
 const TOKEN_PREFIX = '{{VSP_';
-const TOKEN_PATTERN = /\{\{VSP_[A-Z0-9]{1,24}_[a-f0-9]{32}\}\}/g;
-const WHOLE_TOKEN = /^\{\{VSP_[A-Z0-9]{1,24}_[a-f0-9]{32}\}\}$(?![\s\S])/;
+const MAX_KIND_LENGTH = 24;
+const typedKinds = DETECTOR_LIST.flatMap(({ stableKind }) => (stableKind ? [stableKind] : []));
+const kindPattern = ['[A-Z0-9]{1,' + MAX_KIND_LENGTH + '}', ...typedKinds].join('|');
+const tokenSource = String.raw`\{\{VSP_(?:${kindPattern})_[a-f0-9]{32}\}\}`;
+const TOKEN_PATTERN = new RegExp(tokenSource, 'g');
+const WHOLE_TOKEN = new RegExp(String.raw`^${tokenSource}$(?![\s\S])`);
 
 export function isStableToken(token: string): boolean {
   return WHOLE_TOKEN.test(token);
@@ -37,12 +42,15 @@ export function randomStableToken(kind: string): string {
 }
 
 export function tokenKind(rule: Rule): string {
-  return rule.type === 'builtin'
-    ? rule.pattern
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '')
-        .slice(0, 24) || 'VALUE'
-    : 'VALUE';
+  if (rule.type !== 'builtin') return 'VALUE';
+  return (
+    getDetector(rule.pattern)?.stableKind ??
+    (rule.pattern
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, MAX_KIND_LENGTH) ||
+      'VALUE')
+  );
 }
 
 export function hasStableRules(scheme: Scheme): boolean {
@@ -122,7 +130,7 @@ export function applyCommittedTokens(
 
 /** Move a rich-editor chunk boundary before a marker so fallback copies whole markers. */
 export function stableBatchEnd(text: string, start: number, end: number): number {
-  const maxTokenLength = TOKEN_PREFIX.length + 24 + 1 + 32 + 2;
+  const maxTokenLength = TOKEN_PREFIX.length + MAX_KIND_LENGTH + 1 + 32 + 2;
   const from = Math.max(start, end - maxTokenLength);
   const to = Math.min(text.length, end + maxTokenLength);
   for (const match of text.slice(from, to).matchAll(TOKEN_PATTERN)) {

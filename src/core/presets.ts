@@ -50,7 +50,7 @@ function builtinRule(id: BuiltinDetectorId, enabled: boolean): Rule {
   };
 }
 
-/** MVP 默认开启前 8 个检测器（文档 4.2），其余内置但默认关闭 */
+/** 默认启用的内置检测器（文档 4.2） */
 const DEFAULT_ENABLED: BuiltinDetectorId[] = [
   'openai_key',
   'aws_ak',
@@ -67,8 +67,13 @@ const ALL_ORDERED: BuiltinDetectorId[] = [
   'openai_key',
   'aws_ak',
   'github_token',
+  'google_key',
+  'slack_token',
+  'gitlab_token',
   'jwt',
   'private_key',
+  'id_card_cn_strict',
+  'bank_card_luhn',
   'id_card_cn',
   'email',
   'phone_cn',

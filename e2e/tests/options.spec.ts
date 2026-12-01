@@ -75,7 +75,7 @@ test('快速筛选：按类型过滤且计数正确', async ({ extCtx, extension
   await page.getByText(/^关键词 · \d+$/).click();
   await expect(page.getByText('当前筛选下没有规则')).toBeVisible();
 
-  // 内置筛选：卡片数与芯片计数一致（默认方案 12 条内置规则）
+  // 内置筛选：卡片数与芯片计数一致
   const chip = page.getByText(/^内置 · (\d+)$/);
   const count = (await chip.textContent())!.match(/(\d+)$/)![1];
   await chip.click();
@@ -84,6 +84,58 @@ test('快速筛选：按类型过滤且计数正确', async ({ extCtx, extension
   // 全部：恢复
   await page.getByText(/^全部 · \d+$/).click();
   await expect(page.locator('[draggable="true"]')).toHaveCount(Number(count));
+});
+
+test('添加和编辑高置信检测器，Worker 试跑生成对应类型的稳定令牌', async ({
+  extCtx,
+  extensionId,
+}) => {
+  const page = await openOptions(extCtx, extensionId);
+  const name = '银行卡号（Luhn 校验）';
+  const ruleName = '试跑银行卡号';
+  const rows = page.locator('[draggable="true"]');
+  await expect(rows.filter({ hasText: name }).getByRole('switch')).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
+  await page.getByText('+ 内置检测器').click();
+  const modal = page.getByTestId('add-rule-modal');
+  const detector = modal.getByLabel('内置检测器');
+  for (const option of [
+    'Google API Key',
+    'Slack Token',
+    'GitLab Token',
+    name,
+    '中国身份证号（严格校验）',
+  ]) {
+    await expect(detector.getByRole('option', { name: option, exact: true })).toHaveCount(1);
+  }
+  await detector.selectOption('bank_card_luhn');
+  await modal.getByLabel('规则名称（可选）').fill(ruleName);
+  await modal.getByLabel('替换方式').selectOption('stable');
+
+  const output = modal.getByTestId('rule-test-output');
+  const positive = '4111111111111111';
+  const negative = '4111111111111112';
+  const bankMarker = /\{\{VSP_BANK_CARD_[a-f0-9]{32}\}\}/;
+  await modal.getByTestId('rule-test-input').fill(positive + '\n' + negative + '\n' + positive);
+  await expect(modal.getByText('命中 2 处')).toBeVisible();
+  await expect(output).toContainText(negative);
+  const marks = output.locator('mark');
+  await expect(marks.first()).toHaveText(bankMarker);
+  await expect(marks.last()).toHaveText((await marks.first().textContent())!);
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(modal).toHaveCount(0);
+
+  await rows.filter({ hasText: ruleName }).getByRole('button', { name: '编辑' }).click();
+  await expect(detector).toHaveValue('bank_card_luhn');
+  await expect(modal.getByLabel('替换方式')).toHaveValue('stable');
+  await detector.selectOption('id_card_cn_strict');
+  await modal.getByTestId('rule-test-input').fill('证件：11010120000229019x');
+  await expect(modal.getByText('命中 1 处')).toBeVisible();
+  await expect(output).toContainText(/\{\{VSP_ID_CARD_[a-f0-9]{32}\}\}/);
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(rows.filter({ hasText: ruleName })).toContainText('中国身份证号（严格校验）');
 });
 
 test('站点拦截：弹窗添加站点入列 + 空域名校验', async ({ extCtx, extensionId }) => {

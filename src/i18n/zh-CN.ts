@@ -5,6 +5,29 @@ export const zhCN = {
   appName: 'VESPER',
   slogan: '粘贴之前，先过一遍暮星。',
 
+  detectors: {
+    google_key: {
+      name: 'Google API Key',
+      description: '识别 AIza 开头、后接 35 位字母、数字、下划线或连字符的密钥',
+    },
+    slack_token: {
+      name: 'Slack Token',
+      description: '识别 xoxb、xoxp、xoxa、xoxr、xoxs 等前缀及对应的令牌格式',
+    },
+    gitlab_token: {
+      name: 'GitLab Token',
+      description: '识别个人或项目访问令牌 glpat-、部署令牌 gldt- 和流水线触发令牌 glptt-',
+    },
+    bank_card_luhn: {
+      name: '银行卡号（Luhn 校验）',
+      description: '识别通过 Luhn 校验的 16–19 位连续数字',
+    },
+    id_card_cn_strict: {
+      name: '中国身份证号（严格校验）',
+      description: '校验 18 位号码的地区前缀、出生日期和校验位（末位支持 X 或 x）',
+    },
+  },
+
   common: {
     enable: '启用',
     disable: '停用',

@@ -17,7 +17,7 @@
  */
 import { getDetector } from './detectors';
 import { createTokenAllocator, tokenKind, type TokenAllocator } from './tokenization';
-import type { DesensitizeResult, Hit, ReplaceMode, Rule, Scheme } from './types';
+import type { DesensitizeResult, Detector, Hit, ReplaceMode, Rule, Scheme } from './types';
 
 const TOKEN_START = '\uE000';
 const TOKEN_END = '\uE001';
@@ -60,8 +60,14 @@ export function maskValue(
   return value.slice(0, head) + '*'.repeat(Math.max(3, hidden)) + value.slice(value.length - tail);
 }
 
+interface CompiledPattern {
+  regex: RegExp;
+  group?: number;
+  validator?: Detector['validator'];
+}
+
 /** 编译单条规则为可执行正则；非法正则在此抛错（编辑器保存前试跑捕获） */
-function compileRule(rule: Rule): { regex: RegExp; group?: number }[] {
+function compileRule(rule: Rule): CompiledPattern[] {
   switch (rule.type) {
     case 'keyword': {
       if (!rule.pattern) return [];
@@ -85,9 +91,16 @@ function compileRule(rule: Rule): { regex: RegExp; group?: number }[] {
       return det.patterns.map((p) => ({
         regex: new RegExp(p.source, p.flags),
         group: p.group,
+        validator: det.validator,
       }));
     }
   }
+}
+
+function acceptedValue(args: unknown[], { group, validator }: CompiledPattern): string | undefined {
+  const value = args[group ?? 0] as string | undefined;
+  if (!value || TOKEN_CHAR.test(args[0] as string) || validator?.(value) === false) return;
+  return value;
 }
 
 /** 展开 regex 规则的 fixed 模板中的 $$、$<name> 与 $1..$99 等捕获组引用 */
@@ -158,7 +171,7 @@ export function desensitize(
     const numberedCache = new Map<string, string>();
     let counter = 0;
 
-    let compiled: { regex: RegExp; group?: number }[];
+    let compiled: CompiledPattern[];
     try {
       compiled = compileRule(rule);
     } catch (error) {
@@ -213,12 +226,12 @@ export function desensitize(
     }
 
     const mayHideMatches = hits.length > 0 || literals.length > 0 || compiled.length > 1;
-    for (const { regex, group } of compiled) {
+    for (const pattern of compiled) {
+      const { regex, group } = pattern;
       regex.lastIndex = 0;
       current = current.replace(regex, (...args: unknown[]) => {
         const full = args[0] as string;
-        if (TOKEN_CHAR.test(full)) return full;
-        const original = args[group ?? 0] as string | undefined;
+        const original = acceptedValue(args, pattern);
         if (!original) return full;
         const finalText = replacement(original, args);
 
@@ -268,12 +281,13 @@ export function desensitize(
         rule.mode === 'fixed' &&
         /\(\?<?[=!]/.test(rule.pattern) &&
         /\$(?:\d|<)/.test(rule.replacement);
-      for (const { regex, group } of compiled) {
+      for (const pattern of compiled) {
+        const { regex, group } = pattern;
         regex.lastIndex = 0;
         text.replace(regex, (...args: unknown[]) => {
           const full = args[0] as string;
-          const original = args[group ?? 0] as string | undefined;
-          if (!original || TOKEN_CHAR.test(full)) return full;
+          const original = acceptedValue(args, pattern);
+          if (!original) return full;
           const hasNamedGroups = typeof args.at(-1) === 'object';
           const offset = args.at(hasNamedGroups ? -3 : -2) as number;
           alternatives.push({
