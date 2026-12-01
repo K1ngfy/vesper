@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { desensitize } from '../src/core/engine';
 import { RedactionReview, REVIEW_PAGE_SIZE } from '../src/core/redaction-review';
+import { acceptedStableTokens } from '../src/core/tokenization';
 import type { Rule, Scheme } from '../src/core/types';
 import { mapTextOffset } from '../src/ui/sync-scroll';
 
@@ -117,5 +118,41 @@ describe('scroll offsets', () => {
     expect(mapTextOffset(24, edits, true)).toBe(31);
     expect(mapTextOffset(45, edits)).toBe(41);
     expect(mapTextOffset(41, edits, true)).toBe(45);
+  });
+});
+
+describe('stable review candidates', () => {
+  it('selects only retained tokens after undo and full overlap promotion', () => {
+    const r = review('Alice Alice', [
+      { ...keyword('Alice', '', 'primary'), mode: 'stable' },
+      { ...keyword('Alice', '', 'alternative'), mode: 'stable' },
+    ]);
+    const selected = () => acceptedStableTokens(r.result.hits);
+    const [primary] = selected();
+    expect(primary?.ruleId).toBe('primary');
+    expect(r.result.alternatives?.filter(({ stable }) => stable)).toHaveLength(2);
+    r.toggleEntry(0);
+    const [alternative, surviving] = selected();
+    expect(alternative?.ruleId).toBe('alternative');
+    expect(surviving).toEqual(primary);
+    expect(alternative?.token).not.toBe(primary?.token);
+    expect(r.result.mapping).toEqual({});
+    r.toggleRule('primary');
+    expect(selected()).toEqual([alternative]);
+    r.toggleRule('alternative');
+    expect(selected()).toEqual([]);
+    expect(r.result.output).toBe('Alice Alice');
+  });
+
+  it('does not assign a stable entry to a partially uncovered alternative', () => {
+    const r = review('abcDef ghi', [
+      keyword('abc', 'A'),
+      keyword('Def', 'B'),
+      { ...keyword('bcDef ghi', '', 'alternate'), mode: 'stable' },
+    ]);
+    r.toggleRule('abc');
+    expect(r.result.output).toBe('a[MASKED]B[MASKED]');
+    expect(acceptedStableTokens(r.result.hits)).toEqual([]);
+    expect(r.result.mapping).toEqual({ B: 'Def' });
   });
 });

@@ -1,3 +1,4 @@
+import { createStableVault, STABLE_VAULT_KEY, type VaultScope } from './stable-vault';
 /**
  * 存储层（VESPEER.md D4 / T4）：使用 chrome.storage.local 和 chrome.storage.session。
  *
@@ -456,6 +457,18 @@ export async function getLatestMapping(): Promise<MappingRecord | undefined> {
   return last ?? ((await getSettings())?.persistMappings ? (await getMappings())[0] : undefined);
 }
 
+export const stableVault = createStableVault({
+  async read() {
+    const stored = await chrome.storage.session.get(STABLE_VAULT_KEY);
+    return (stored[STABLE_VAULT_KEY] as VaultScope[] | undefined) ?? [];
+  },
+  async write(scopes) {
+    if (scopes.length) await chrome.storage.session.set({ [STABLE_VAULT_KEY]: scopes });
+    else await chrome.storage.session.remove(STABLE_VAULT_KEY);
+  },
+  lock: async (callback) => navigator.locks.request(STABLE_VAULT_KEY, callback),
+});
+
 // ---------- 版本更新状态 ----------
 
 export async function getUpdateState(): Promise<UpdateState | undefined> {
@@ -551,7 +564,7 @@ export function validateImport(data: unknown): string | null {
         typeof r.pattern !== 'string' ||
         typeof r.replacement !== 'string' ||
         !['keyword', 'regex', 'builtin'].includes(r.type) ||
-        !['fixed', 'numbered', 'mask'].includes(r.mode) ||
+        !['fixed', 'numbered', 'mask', 'stable'].includes(r.mode) ||
         (r.regexFlags !== undefined && typeof r.regexFlags !== 'string') ||
         [r.caseSensitive, r.wholeWord, r.maskKeepDomain].some(
           (v) => v !== undefined && typeof v !== 'boolean',
@@ -660,7 +673,16 @@ export async function clearAll(): Promise<void> {
   await navigator.locks.request('vesper:settings', () =>
     navigator.locks.request('vesper:count', () =>
       navigator.locks.request(MAPPING_HISTORY_KEY, async () => {
-        await chrome.storage.session.remove([LAST_MAPPING_KEY, 'vesper:pendingInput']);
+        await navigator.locks.request(STABLE_VAULT_KEY, () =>
+          chrome.storage.session.remove([
+            LAST_MAPPING_KEY,
+            STABLE_VAULT_KEY,
+            'vesper:pendingInput',
+            'vesper:pendingRestore',
+            'vesper:workbenchSource',
+            'vesper:sidepanelSource',
+          ]),
+        );
         await chrome.storage.local.clear();
         await ensureSeeded();
       }),

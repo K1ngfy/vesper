@@ -5,13 +5,15 @@
  * 行为要点：
  * - 输入即脱敏（防抖 150ms）；大文本和自定义正则走 Web Worker。
  * - 结果区高亮被替换片段，悬停显示原值与命中规则名（原值仅本地显示）。
- * - 还原模式：跟随当前浏览器会话内最近一次脱敏的映射，按设置决定是否跨会话保留。
+ * - 还原模式：可选会话范围或传统最近映射。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { desensitize } from '../core/engine';
 import { createRestorer } from '../core/restore';
 import type { DesensitizeResult, Scheme } from '../core/types';
-import { sendMessage } from '../messages';
+import { commitStableResult, prepareStable, sendMessage, type PendingRestore } from '../messages';
+import { createTokenAllocator, hasStableRules } from '../core/tokenization';
+import { STABLE_VAULT_KEY, type ScopeList, type ScopeRestore } from '../storage/stable-vault';
 import {
   getLatestMapping,
   LAST_MAPPING_KEY,
@@ -48,9 +50,22 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
     input: string;
     scheme: Scheme;
     result: DesensitizeResult;
+    scopeId?: string;
   } | null>(null);
   const [mode, setMode] = useState<Mode>('desensitize');
   const [restoreInput, setRestoreInput] = useState('');
+  const [scopeSelection, setScopeSelection] = useState('legacy');
+  const [scopeList, setScopeList] = useState<ScopeList>({ scopes: [] });
+  const [scopeLoadFailed, setScopeLoadFailed] = useState(false);
+  const [scopedResult, setScopedResult] = useState<{
+    id: string;
+    text: string;
+    response: ScopeRestore;
+  }>();
+  const restoreRequest = useRef(0);
+  const [scopeBusy, setScopeBusy] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [scopeRevision, setScopeRevision] = useState(0);
   const [notice, setNotice] = useState('');
   const [dragOver, setDragOver] = useState(false);
 
@@ -102,6 +117,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
 
   useEffect(() => {
     if (!base?.hits.length || !res || !scheme) return;
+    if (hasStableRules(scheme) && !Object.keys(res.mapping).length) return;
     mappingRevision.current += 1;
     setLastMapping(res.mapping);
     void sendMessage({
@@ -129,6 +145,15 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
     return () => {
       if (noticeTimer.current != null) window.clearTimeout(noticeTimer.current);
     };
+  }, []);
+
+  const receiveRestore = useCallback((pending: PendingRestore) => {
+    setRestoreInput(pending.text);
+    setScopeSelection(pending.scopeId ?? 'current');
+    setScopedResult(undefined);
+    setScopeBusy(false);
+    restoreRequest.current += 1;
+    setMode('restore');
   }, []);
 
   // 订阅先于读取，防止启动时较旧的读取结果覆盖网页刚写入的最新映射；同时实时同步方案与设置变更。
@@ -173,6 +198,12 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         setInput(pendingChange.newValue);
         void chrome.storage.session.remove('vesper:pendingInput').catch(() => {});
       }
+      const pendingRestore = changes['vesper:pendingRestore']?.newValue as
+        PendingRestore | undefined;
+      if (pendingRestore?.text && location.pathname === '/workbench.html') {
+        receiveRestore(pendingRestore);
+        void chrome.storage.session.remove('vesper:pendingRestore').catch(() => {});
+      }
       const change = changes[LAST_MAPPING_KEY];
       if (!change) return;
       mappingRevision.current += 1;
@@ -189,7 +220,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       mappingRevision.current += 1;
       chrome.storage.onChanged.removeListener(onChange);
     };
-  }, []);
+  }, [receiveRestore]);
 
   // 初始化：取方案列表和右键菜单带入的文本。
   useEffect(() => {
@@ -198,16 +229,26 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       setSchemes(list);
       const active = await sendMessage({ type: 'GET_ACTIVE_SCHEME' });
       if (active) setSchemeId(active.id);
-      const pending = await chrome.storage.session.get('vesper:pendingInput');
+      if (location.pathname !== '/workbench.html') return;
+      const pending = await chrome.storage.session.get([
+        'vesper:pendingInput',
+        'vesper:pendingRestore',
+      ]);
       const text = pending['vesper:pendingInput'];
       if (typeof text === 'string' && text) {
         setInput(text);
         await chrome.storage.session.remove('vesper:pendingInput');
       }
+      const restore = pending['vesper:pendingRestore'] as PendingRestore | undefined;
+      if (restore?.text) {
+        receiveRestore(restore);
+        await chrome.storage.session.remove('vesper:pendingRestore');
+      }
     })();
-  }, []);
+  }, [receiveRestore]);
 
   useEffect(() => {
+    if (mode !== 'desensitize') return;
     if (!scheme || !input) {
       if (!input) showNotice('');
       return;
@@ -228,10 +269,20 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         const asyncEngine =
           input.length >= WORKER_THRESHOLD ||
           scheme.rules.some((rule) => rule.enabled && rule.type === 'regex');
-        if (asyncEngine) job = startEngineJob(input, scheme, false, true);
-        const result = job ? await job.result : desensitize(input, scheme, true, true);
+        const scope = hasStableRules(scheme) ? await prepareStable(scheme.id) : undefined;
         if (cancelled) return;
-        setCompleted({ input, scheme, result });
+        if (asyncEngine) job = startEngineJob(input, scheme, false, true, scope?.entries);
+        const result = job
+          ? await job.result
+          : desensitize(
+              input,
+              scheme,
+              true,
+              true,
+              scope && createTokenAllocator(input, scope.entries),
+            );
+        if (cancelled) return;
+        setCompleted({ input, scheme, result, scopeId: scope?.id });
         showNotice('');
       } catch {
         if (!cancelled) showNotice('脱敏未完成，请检查规则或缩短文本后重试。');
@@ -242,18 +293,160 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       clearTimeout(timer);
       job?.cancel();
     };
-  }, [input, scheme]);
+  }, [input, scheme, mode, scopeRevision]);
 
-  // 还原结果：output 为纯文本（供复制），marks 标记每个被还原片段位置（供高亮）
+  useEffect(() => {
+    if (mode !== 'restore') return;
+    let alive = true;
+    let request = 0;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      const id = ++request;
+      clearTimeout(expiry);
+      void sendMessage({ type: 'LIST_RESTORE_SCOPES', schemeId })
+        .then((list) => {
+          if (!alive || id !== request) return;
+          if (!list) throw new Error('scope-list-unavailable');
+          setScopeLoadFailed(false);
+          setScopeList(list);
+          const firstExpiry = Math.min(...list.scopes.map((scope) => scope.expiresAt));
+          if (Number.isFinite(firstExpiry))
+            expiry = setTimeout(refresh, Math.max(0, firstExpiry - Date.now()) + 5);
+        })
+        .catch(() => {
+          if (alive && id === request) setScopeLoadFailed(true);
+        });
+    };
+    const onSessionChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string,
+    ) => {
+      if (
+        area === 'session' &&
+        (changes[STABLE_VAULT_KEY] ||
+          changes['vesper:workbenchSource'] ||
+          changes['vesper:sidepanelSource'])
+      )
+        refresh();
+    };
+    refresh();
+    chrome.storage.onChanged.addListener(onSessionChange);
+    chrome.tabs.onActivated.addListener(refresh);
+    const onTabUpdate = (_id: number, change: chrome.tabs.OnUpdatedInfo) => {
+      if (change.status === 'complete' || change.url) refresh();
+    };
+    chrome.tabs.onUpdated.addListener(onTabUpdate);
+    return () => {
+      alive = false;
+      clearTimeout(expiry);
+      chrome.storage.onChanged.removeListener(onSessionChange);
+      chrome.tabs.onActivated.removeListener(refresh);
+      chrome.tabs.onUpdated.removeListener(onTabUpdate);
+    };
+  }, [mode, schemeId, scopeRevision]);
+
+  const legacyRestore = scopeSelection === 'legacy';
+  const selectedId =
+    scopeSelection === 'current'
+      ? scopeList.pageId
+      : scopeSelection === 'own'
+        ? scopeList.ownId
+        : legacyRestore
+          ? undefined
+          : scopeSelection;
+  const selectedScope = scopeList.scopes.find((item) => item.id === selectedId);
+  const selectedResponse =
+    scopedResult &&
+    (!selectedId || scopedResult.id === selectedId) &&
+    scopedResult.text === restoreInput
+      ? scopedResult.response
+      : undefined;
+  const scopeExpired =
+    Boolean((selectedId || selectedResponse) && !selectedScope) ||
+    selectedResponse?.status === 'expired';
   const restoreText = useMemo(
-    () => (mode === 'restore' ? createRestorer(lastMapping) : null),
-    [mode, lastMapping],
+    () => (mode === 'restore' && legacyRestore ? createRestorer(lastMapping) : null),
+    [mode, legacyRestore, lastMapping],
   );
   const restoreResult = useMemo(
-    () => restoreText?.(restoreInput) ?? { output: '', marks: [] },
-    [restoreText, restoreInput],
+    () =>
+      restoreText?.(restoreInput) ??
+      (selectedScope && !scopeExpired ? selectedResponse?.result : undefined) ?? {
+        output: '',
+        marks: [],
+      },
+    [restoreText, restoreInput, selectedResponse, selectedScope, scopeExpired],
   );
   const restoreOutput = restoreResult.output;
+
+  function resetScopedResult() {
+    restoreRequest.current += 1;
+    setScopedResult(undefined);
+    setScopeBusy(false);
+  }
+
+  async function restoreSelectedScope() {
+    if (!selectedScope || !restoreInput) return;
+    const id = selectedScope.id;
+    const text = restoreInput;
+    const request = ++restoreRequest.current;
+    setScopeBusy(true);
+    try {
+      const response = await sendMessage({ type: 'RESTORE_SCOPE', scopeId: id, text });
+      if (!response) throw new Error('scope-restore-unavailable');
+      if (restoreRequest.current === request) setScopedResult({ id, text, response });
+    } catch {
+      if (restoreRequest.current === request) showNotice(t.workbench.scopeRestoreFailed, 3000);
+    } finally {
+      if (restoreRequest.current === request) setScopeBusy(false);
+    }
+  }
+
+  async function newScope() {
+    resetScopedResult();
+    try {
+      const pageScopeId = scopeSelection === 'current' ? selectedScope?.id : undefined;
+      const id = await sendMessage({ type: 'NEW_RESTORE_SCOPE', schemeId, pageScopeId });
+      if (!id) throw new Error('scope-new-unavailable');
+      setCompleted(null);
+      setScopeSelection(pageScopeId ? 'current' : 'own');
+      setScopeRevision((value) => value + 1);
+    } catch {
+      showNotice(t.workbench.scopeNewFailed, 3000);
+    }
+  }
+
+  async function clearScope() {
+    if (!selectedScope) return;
+    const id = selectedScope.id;
+    resetScopedResult();
+    setScopeSelection(id);
+    try {
+      if (!(await sendMessage({ type: 'CLEAR_RESTORE_SCOPE', scopeId: id })))
+        throw new Error('scope-clear-unavailable');
+      setCompleted(null);
+      setScopeRevision((value) => value + 1);
+    } catch {
+      showNotice(t.workbench.scopeClearFailed, 3000);
+    }
+  }
+
+  async function copyRedactedResult() {
+    if (!res || !scheme) return;
+    setCopyBusy(true);
+    try {
+      const output = completed?.scopeId
+        ? await commitStableResult(input, res, scheme.id, completed.scopeId)
+        : res.output;
+      await copyText(output);
+    } catch {
+      showNotice(t.workbench.scopeSaveFailed, 3000);
+      setCompleted(null);
+      setScopeRevision((value) => value + 1);
+    } finally {
+      setCopyBusy(false);
+    }
+  }
 
   async function copyText(text: string) {
     try {
@@ -533,10 +726,11 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
             <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
               <span>{t.workbench.result}</span>
               {pending && <span>{t.workbench.processing}</span>}
+              {res?.hits.some((hit) => hit.stable) && <span>{t.workbench.scopeSavedOnCopy}</span>}
               <button
                 className="ml-auto rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)] disabled:opacity-50"
-                disabled={!res}
-                onClick={() => res && copyText(res.output)}
+                disabled={!res || copyBusy}
+                onClick={() => void copyRedactedResult()}
               >
                 {t.workbench.copyResult}
               </button>
@@ -565,7 +759,10 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               isVertical ? 'min-h-0 w-full flex-1' : 'min-w-0 flex-1'
             }`}
             value={restoreInput}
-            onChange={(e) => setRestoreInput(e.target.value)}
+            onChange={(e) => {
+              resetScopedResult();
+              setRestoreInput(e.target.value);
+            }}
             placeholder={t.workbench.restorePlaceholder}
           />
           {modeSwitch}
@@ -573,13 +770,77 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
             data-testid="workbench-pane-output"
             className={`flex min-w-0 flex-col ${isVertical ? 'min-h-0 flex-1' : 'flex-1'}`}
           >
-            <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
+              <select
+                aria-label={t.workbench.scopeLabel}
+                className="max-w-full rounded border border-[var(--vesper-border)] px-1 py-0.5"
+                value={scopeSelection}
+                onChange={(event) => {
+                  resetScopedResult();
+                  setScopeSelection(event.target.value);
+                }}
+              >
+                <option value="legacy">{t.workbench.scopeLegacy}</option>
+                <option value="current">{t.workbench.scopeCurrentPage}</option>
+                <option value="own">{t.workbench.scopeOwn}</option>
+                {selectedId === scopeSelection && !selectedScope && (
+                  <option value={scopeSelection}>{t.workbench.scopeExpired}</option>
+                )}
+                <optgroup label={t.workbench.scopeHistorical}>
+                  {scopeList.scopes
+                    .filter((scope) => scope.count || scope.id === selectedId)
+                    .map((scope) => {
+                      const label =
+                        scope.surface === 'page'
+                          ? scope.origin
+                          : scope.surface === 'workbench'
+                            ? t.workbench.scopeWorkbench
+                            : t.workbench.scopeSidepanel;
+                      const time = new Date(scope.expiresAt).toLocaleTimeString();
+                      const name = schemes.find((scheme) => scheme.id === scope.schemeId)?.name;
+                      return (
+                        <option key={scope.id} value={scope.id}>
+                          {[label, name, time, scope.count].filter(Boolean).join(' · ')}
+                        </option>
+                      );
+                    })}
+                </optgroup>
+              </select>
+              <button
+                className="rounded border px-2 py-0.5"
+                disabled={!schemeId || (scopeSelection === 'current' && !selectedScope)}
+                onClick={() => void newScope()}
+              >
+                {t.workbench.scopeNew}
+              </button>
+              {!legacyRestore && (
+                <>
+                  <button
+                    className="rounded border px-2 py-0.5 disabled:opacity-50"
+                    disabled={!selectedScope}
+                    onClick={() => void clearScope()}
+                  >
+                    {t.workbench.scopeClear}
+                  </button>
+                  <button
+                    className="rounded border px-2 py-0.5 disabled:opacity-50"
+                    disabled={!selectedScope || !restoreInput || scopeBusy}
+                    onClick={() => void restoreSelectedScope()}
+                  >
+                    {t.workbench.scopeRestore}
+                  </button>
+                </>
+              )}
               <span>
-                {mappingSize > 0 ? t.workbench.mappingCount(mappingSize) : t.workbench.restoreEmpty}
+                {legacyRestore
+                  ? mappingSize > 0
+                    ? t.workbench.mappingCount(mappingSize)
+                    : t.workbench.restoreEmpty
+                  : selectedScope && t.workbench.mappingCount(selectedScope.count)}
               </span>
               <button
                 className="ml-auto rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]"
-                disabled={!restoreInput}
+                disabled={!restoreInput || (!legacyRestore && (!selectedResponse || scopeExpired))}
                 onClick={() => copyText(restoreOutput)}
               >
                 {t.common.copy}
@@ -592,16 +853,32 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                   {'\u200b'}
                 </span>
               </div>
-              {mappingSize === 0 || (restoreInput && restoreResult.marks.length === 0) ? (
+              {legacyRestore &&
+              (mappingSize === 0 || (restoreInput && !restoreResult.marks.length)) ? (
                 <p className="mt-3 text-xs text-[var(--vesper-text-dim)]">
                   {mappingSize === 0
                     ? t.workbench.restoreNoMappingHint
                     : t.workbench.restoreNoMatch}
                 </p>
               ) : null}
+              {!legacyRestore && (
+                <p role="status" className="mt-3 text-xs text-[var(--vesper-text-dim)]">
+                  {scopeLoadFailed
+                    ? t.workbench.scopeLoadFailed
+                    : scopeExpired
+                      ? t.workbench.scopeExpired
+                      : !selectedScope
+                        ? t.workbench.scopeUnavailable
+                        : selectedResponse?.result.unmatched
+                          ? t.workbench.scopeUnmatched(selectedResponse.result.unmatched)
+                          : selectedResponse && !selectedResponse.result.matched
+                            ? t.workbench.restoreNoMatch
+                            : ''}
+                </p>
+              )}
             </div>
             <div className="px-3 py-1 text-[10px] text-[var(--vesper-text-dim)]">
-              {t.workbench.noMapping}
+              {legacyRestore ? t.workbench.noMapping : t.workbench.scopeIdle}
             </div>
           </div>
         </div>

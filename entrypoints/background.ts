@@ -29,10 +29,13 @@ import {
   incrementDailyCount,
   pushMapping,
   saveUpdateState,
+  stableVault,
   updateSettings,
   urlToHost,
 } from '@/src/storage';
-import type { SiteStateResponse } from '@/src/messages';
+import type { PendingRestore, SiteStateResponse, VaultMessage } from '@/src/messages';
+import type { ScopeOwner } from '@/src/storage/stable-vault';
+import { hasStableRules, stableMarkerCandidates, tokenKind } from '@/src/core/tokenization';
 import { genId } from '@/src/core/presets';
 import { restore } from '@/src/core/restore';
 import {
@@ -168,7 +171,10 @@ function ensureEnginePage(): Promise<void> {
 }
 
 /** 打开工作台页（优先复用已有工作台标签页，避免重复堆积多个标签） */
-async function openWorkbench(): Promise<void> {
+async function openWorkbench(source?: ScopeOwner | null): Promise<void> {
+  const page = source === undefined ? await activePage().catch(() => undefined) : source;
+  if (page) await chrome.storage.session.set({ [WORKBENCH_SOURCE]: page });
+  else await chrome.storage.session.remove(WORKBENCH_SOURCE);
   const url = chrome.runtime.getURL('/workbench.html');
   try {
     const existing = await chrome.tabs.query({ url });
@@ -210,6 +216,10 @@ async function isNativeSidePanelBypassed(): Promise<boolean> {
 function openSidePanelFallbackWindow(preferredWindowId?: number): Promise<void> {
   return (openingFallback ??= (async () => {
     const url = `${chrome.runtime.getURL('/sidepanel.html')}?mode=window`;
+    const sourceWindow =
+      preferredWindowId ?? (await chrome.windows.getLastFocused().catch(() => null))?.id;
+    if (sourceWindow != null)
+      await chrome.storage.session.set({ [SIDEPANEL_SOURCE]: sourceWindow });
 
     // 优先聚焦已打开且真实存活的独立侧边栏窗口（不盲目用 tabs.query 以免误中幽灵视图）
     const sessionObj = await chrome.storage.session
@@ -319,9 +329,235 @@ async function verifySidePanelOrFallback(preferredWindowId?: number): Promise<vo
   await openSidePanelFallbackWindow(preferredWindowId);
 }
 
+const VAULT_ALARM = 'vesper-stable-vault';
+const WORKBENCH_SOURCE = 'vesper:workbenchSource';
+const SIDEPANEL_SOURCE = 'vesper:sidepanelSource';
+
+function webOrigin(url?: string): string | undefined {
+  if (!urlToHost(url ?? '')) return undefined;
+  return new URL(url!).origin;
+}
+
+function scopeOwner(sender: chrome.runtime.MessageSender): ScopeOwner | undefined {
+  if (sender.id !== chrome.runtime.id || !sender.documentId || !sender.url) return;
+  const { documentId, tab, frameId = 0 } = sender;
+  const origin = webOrigin(sender.url);
+  if (origin && sender.origin === origin && tab?.id != null) {
+    return { surface: 'page', documentId, origin, tabId: tab.id, frameId };
+  }
+  if (frameId !== 0 || !sender.url.startsWith(chrome.runtime.getURL('/'))) return;
+  const path = new URL(sender.url).pathname;
+  if (path === '/workbench.html' || path === '/sidepanel.html') {
+    return {
+      surface: path === '/workbench.html' ? 'workbench' : 'sidepanel',
+      documentId,
+      origin: chrome.runtime.getURL(''),
+      frameId,
+    };
+  }
+}
+
+async function getPageOwner(
+  tab: chrome.tabs.Tab | undefined,
+  frameId = 0,
+  url = tab?.url,
+): Promise<ScopeOwner | undefined> {
+  const origin = webOrigin(url);
+  if (tab?.id == null || !origin) return;
+  const [frame] = await chrome.scripting
+    .executeScript({ target: { tabId: tab.id, frameIds: [frameId] }, func: () => location.origin })
+    .catch(() => []);
+  if (frame?.documentId && frame.result === origin)
+    return { surface: 'page', documentId: frame.documentId, origin, tabId: tab.id, frameId };
+}
+
+async function activePage(windowId?: number): Promise<ScopeOwner | undefined> {
+  const [tab] = await chrome.tabs.query({
+    active: true,
+    ...(windowId == null ? { currentWindow: true } : { windowId }),
+  });
+  if (tab?.id == null) return;
+  const candidates = await stableVault.pageOwners(tab.id);
+  const checkedFrames = new Map<number, ScopeOwner | undefined>();
+  for (const candidate of candidates) {
+    if (!checkedFrames.has(candidate.frameId)) {
+      const owner = await getPageOwner(tab, candidate.frameId, candidate.origin);
+      if (!owner) continue;
+      checkedFrames.set(candidate.frameId, owner);
+    }
+    const owner = checkedFrames.get(candidate.frameId);
+    if (owner?.documentId === candidate.documentId && owner.origin === candidate.origin)
+      return owner;
+  }
+  return getPageOwner(tab);
+}
+
+async function getCurrentPage(owner: ScopeOwner, url?: string): Promise<ScopeOwner | undefined> {
+  if (owner.surface === 'workbench') {
+    const source = (await chrome.storage.session.get(WORKBENCH_SOURCE))[WORKBENCH_SOURCE] as
+      ScopeOwner | undefined;
+    if (!source || source.tabId == null) return;
+    const tab = await chrome.tabs.get(source.tabId).catch(() => undefined);
+    const page = await getPageOwner(tab, source.frameId, source.origin);
+    return page?.documentId === source.documentId ? page : undefined;
+  }
+  if (url && new URL(url).searchParams.get('mode') === 'window') {
+    const id = (await chrome.storage.session.get(SIDEPANEL_SOURCE))[SIDEPANEL_SOURCE];
+    return typeof id === 'number' ? activePage(id) : undefined;
+  }
+  return activePage();
+}
+
+async function handleVaultMessage(msg: VaultMessage, sender: chrome.runtime.MessageSender) {
+  const owner = scopeOwner(sender);
+  if (!owner) return;
+  if (msg.type === 'PREPARE_STABLE' || msg.type === 'COMMIT_STABLE') {
+    const site = owner.surface === 'page' ? await getSiteState(sender.url!, sender) : undefined;
+    const scheme = site
+      ? site.status === 'enabled' && site.site?.mode !== 'warn-only'
+        ? site.scheme
+        : undefined
+      : (await getSchemes()).find((item) => item.id === msg.schemeId);
+    if (!scheme || scheme.id !== msg.schemeId || !hasStableRules(scheme)) return;
+    if (msg.type === 'PREPARE_STABLE') return stableVault.prepare(owner, scheme.id);
+    const kinds = new Map(
+      scheme.rules
+        .filter((rule) => rule.enabled && rule.mode === 'stable')
+        .map((rule) => [rule.id, tokenKind(rule)]),
+    );
+    return stableVault.commit(owner, scheme.id, msg.scopeId, msg.entries, msg.blockedTokens, kinds);
+  }
+
+  // Only extension workbench and sidebar documents can access restoration or history.
+  if (owner.surface === 'page') return;
+  switch (msg.type) {
+    case 'LIST_RESTORE_SCOPES':
+      return stableVault.list(owner, await getCurrentPage(owner, sender.url), msg.schemeId);
+    case 'RESTORE_SCOPE':
+      return stableVault.restore(msg.scopeId, msg.text);
+    case 'CLEAR_RESTORE_SCOPE':
+      return stableVault.clear(msg.scopeId);
+    case 'NEW_RESTORE_SCOPE': {
+      if (msg.pageScopeId) {
+        const page = await getCurrentPage(owner, sender.url);
+        const { pageId, scopes } = await stableVault.list(owner, page);
+        const schemeId = scopes.find((scope) => scope.id === pageId)?.schemeId;
+        if (!page || !schemeId || pageId !== msg.pageScopeId) return;
+        return (await stableVault.prepare(page, schemeId, pageId)).id;
+      }
+      if (!(await getSchemes()).some((scheme) => scheme.id === msg.schemeId)) return;
+      return (await stableVault.prepare(owner, msg.schemeId, true)).id;
+    }
+  }
+}
+
+async function getSiteState(
+  url: string,
+  sender: chrome.runtime.MessageSender,
+  installGuard = false,
+): Promise<SiteStateResponse> {
+  let policyUrl = url;
+  const editorFrame = sender.frameId && sender.url?.startsWith(ANTIGRAVITY_EDITOR + '/web/');
+  if (editorFrame) {
+    if (!sender.tab?.url?.startsWith(ANTIGRAVITY_ORIGIN + '/')) return { status: 'unconfigured' };
+    policyUrl = sender.tab.url;
+  }
+  const host = urlToHost(policyUrl);
+  if (!host) return { status: 'unconfigured' } satisfies SiteStateResponse;
+  const settings = await getSettings();
+  // 总开关关闭：仍返回站点信息供 Popup 展示，但状态为 disabled
+  if (settings?.globalEnabled === false) {
+    if ((settings.siteScope ?? 'list') === 'global') {
+      return { status: 'disabled' } satisfies SiteStateResponse;
+    }
+    const site = await findSiteByUrl(policyUrl);
+    return (
+      site ? { status: 'disabled', site } : { status: 'unconfigured' }
+    ) satisfies SiteStateResponse;
+  }
+  const scope = settings?.siteScope ?? 'list';
+
+  if (scope === 'global') {
+    // 全局模式：排除名单内的 host 不拦截
+    const excluded = (settings?.excludeHosts ?? []).some(
+      (eh) =>
+        hostMatches(host, eh) || (editorFrame && hostMatches(urlToHost(ANTIGRAVITY_EDITOR), eh)),
+    );
+    if (excluded) {
+      return { status: 'disabled' } satisfies SiteStateResponse;
+    }
+    // 需 *://*/* 已授权
+    const granted = await chrome.permissions.contains({ origins: ['*://*/*'] });
+    if (!granted) return { status: 'no-permission' } satisfies SiteStateResponse;
+    const scheme = await getActiveScheme();
+    if (!scheme || !scheme.enabled) {
+      return {
+        status: 'disabled',
+        ...(scheme ? { scheme } : {}),
+      } satisfies SiteStateResponse;
+    }
+    // 全局模式无具体站点，构造虚拟站点（拦截模式跟随用户配置）；scheme 用当前方案
+    if (installGuard && sender.tab?.id != null) {
+      void chrome.scripting
+        .executeScript({
+          target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] },
+          files: ['content-scripts/clipboard-guard.js'],
+          world: 'MAIN',
+        })
+        .catch(() => {});
+    }
+    return {
+      status: 'enabled',
+      site: {
+        id: 'vesper-global',
+        host: '',
+        schemeId: '',
+        enabled: true,
+        mode: settings?.globalMode ?? 'preview',
+      },
+      scheme,
+    } satisfies SiteStateResponse;
+  }
+
+  // list 模式：按 URL 命中的站点规则判定
+  const site = await findSiteByUrl(policyUrl);
+  if (!site) return { status: 'unconfigured' } satisfies SiteStateResponse;
+  if (!site.enabled) return { status: 'disabled', site } satisfies SiteStateResponse;
+  const siteOrigins = hostToOrigins(site.host);
+  if (policyUrl.startsWith(ANTIGRAVITY_ORIGIN + '/')) {
+    siteOrigins.push(ANTIGRAVITY_EDITOR_PERMISSION);
+  }
+  const granted = await chrome.permissions.contains({ origins: siteOrigins });
+  if (!granted) return { status: 'no-permission', site } satisfies SiteStateResponse;
+  const schemes = await getSchemes();
+  const scheme =
+    // schemeId 为空 = 跟随当前方案（Popup 切换即生效）；
+    // 非空但已失效（方案被删）时同样回退当前方案
+    schemes.find((s) => s.id === site.schemeId && site.schemeId !== '') ??
+    schemes.find((s) => s.id === settings?.activeSchemeId) ??
+    schemes.find((s) => s.isDefault) ??
+    schemes[0];
+  if (!scheme || !scheme.enabled) {
+    return {
+      status: 'disabled',
+      site,
+      ...(scheme ? { scheme } : {}),
+    } satisfies SiteStateResponse;
+  }
+  if (installGuard && sender.tab?.id != null) {
+    void chrome.scripting
+      .executeScript({
+        target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] },
+        files: ['content-scripts/clipboard-guard.js'],
+        world: 'MAIN',
+      })
+      .catch(() => {});
+  }
+  return { status: 'enabled', site, scheme } satisfies SiteStateResponse;
+}
+
 /**
- * 右键「还原选中文本」：用最近一次脱敏映射还原，复制结果并在页面提示。
- * 通过 executeScript 在当前标签页执行复制与提示（activeTab 权限由右键手势授予）。
+ * 令牌化选区由扩展工作台按来源文档还原，传统占位符仍可直接复制。
  */
 async function handleRestoreSelection(
   info: chrome.contextMenus.OnClickData,
@@ -329,6 +565,14 @@ async function handleRestoreSelection(
 ): Promise<void> {
   const text = info.selectionText ?? '';
   if (!text || tab?.id == null) return;
+  if (!stableMarkerCandidates(text).next().done) {
+    const page = await getPageOwner(tab, info.frameId, info.frameUrl ?? info.pageUrl);
+    const pageId = page && (await stableVault.findPageScope(page, text));
+    const pending: PendingRestore = { text, scopeId: pageId };
+    await chrome.storage.session.set({ 'vesper:pendingRestore': pending });
+    await openWorkbench(page ?? null);
+    return;
+  }
   const last = await getLatestMapping();
   const restored = restore(text, last?.mapping ?? {});
   const changed = restored !== text;
@@ -575,7 +819,15 @@ export default defineBackground(() => {
   void chrome.sidePanel?.setOptions?.({ path: 'sidepanel.html', enabled: true }).catch(() => {});
   const ready = ensureSeeded();
   void ready
-    .then(() => Promise.all([syncContentScriptRegistrations(), syncUpdateAlarm()]))
+    .then(() =>
+      Promise.all([
+        syncContentScriptRegistrations(),
+        syncUpdateAlarm(),
+        chrome.alarms.get(VAULT_ALARM).then((alarm) => {
+          if (!alarm) return chrome.alarms.create(VAULT_ALARM, { periodInMinutes: 1 });
+        }),
+      ]),
+    )
     .catch(() => console.warn('[VESPER] 初始化失败'));
 
   chrome.runtime.onInstalled.addListener(() => {
@@ -591,6 +843,10 @@ export default defineBackground(() => {
   });
 
   chrome.alarms?.onAlarm.addListener((alarm) => {
+    if (alarm.name === VAULT_ALARM) {
+      void stableVault.sweep().catch(() => {});
+      return;
+    }
     if (alarm.name !== UPDATE_ALARM_NAME) return;
     void (async () => {
       await ready;
@@ -638,9 +894,9 @@ export default defineBackground(() => {
       // 选中文本暂存 session，工作台打开后自动读取（关闭即销毁）
       void chrome.storage.session
         .set({ 'vesper:pendingInput': info.selectionText })
-        .then(openWorkbench);
+        .then(() => openWorkbench());
     } else if (info.menuItemId === 'vesper-restore-selection' && info.selectionText) {
-      void handleRestoreSelection(info, tab);
+      void handleRestoreSelection(info, tab).catch(() => {});
     }
   });
 
@@ -668,108 +924,15 @@ export default defineBackground(() => {
           return;
         }
         case 'GET_SITE_STATE': {
-          let policyUrl = msg.url;
-          const editorFrame =
-            sender.frameId && sender.url?.startsWith(ANTIGRAVITY_EDITOR + '/web/');
-          if (editorFrame) {
-            if (!sender.tab?.url?.startsWith(ANTIGRAVITY_ORIGIN + '/'))
-              return { status: 'unconfigured' };
-            policyUrl = sender.tab.url;
-          }
-          const host = urlToHost(policyUrl);
-          if (!host) return { status: 'unconfigured' } satisfies SiteStateResponse;
-          const settings = await getSettings();
-          // 总开关关闭：仍返回站点信息供 Popup 展示，但状态为 disabled
-          if (settings?.globalEnabled === false) {
-            if ((settings.siteScope ?? 'list') === 'global') {
-              return { status: 'disabled' } satisfies SiteStateResponse;
-            }
-            const site = await findSiteByUrl(policyUrl);
-            return (
-              site ? { status: 'disabled', site } : { status: 'unconfigured' }
-            ) satisfies SiteStateResponse;
-          }
-          const scope = settings?.siteScope ?? 'list';
-
-          if (scope === 'global') {
-            // 全局模式：排除名单内的 host 不拦截
-            const excluded = (settings?.excludeHosts ?? []).some(
-              (eh) =>
-                hostMatches(host, eh) ||
-                (editorFrame && hostMatches(urlToHost(ANTIGRAVITY_EDITOR), eh)),
-            );
-            if (excluded) {
-              return { status: 'disabled' } satisfies SiteStateResponse;
-            }
-            // 需 *://*/* 已授权
-            const granted = await chrome.permissions.contains({ origins: ['*://*/*'] });
-            if (!granted) return { status: 'no-permission' } satisfies SiteStateResponse;
-            const scheme = await getActiveScheme();
-            if (!scheme || !scheme.enabled) {
-              return {
-                status: 'disabled',
-                ...(scheme ? { scheme } : {}),
-              } satisfies SiteStateResponse;
-            }
-            // 全局模式无具体站点，构造虚拟站点（拦截模式跟随用户配置）；scheme 用当前方案
-            if (sender.tab?.id != null) {
-              void chrome.scripting
-                .executeScript({
-                  target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] },
-                  files: ['content-scripts/clipboard-guard.js'],
-                  world: 'MAIN',
-                })
-                .catch(() => {});
-            }
-            return {
-              status: 'enabled',
-              site: {
-                id: 'vesper-global',
-                host: '',
-                schemeId: '',
-                enabled: true,
-                mode: settings?.globalMode ?? 'preview',
-              },
-              scheme,
-            } satisfies SiteStateResponse;
-          }
-
-          // list 模式：按 URL 命中的站点规则判定
-          const site = await findSiteByUrl(policyUrl);
-          if (!site) return { status: 'unconfigured' } satisfies SiteStateResponse;
-          if (!site.enabled) return { status: 'disabled', site } satisfies SiteStateResponse;
-          const siteOrigins = hostToOrigins(site.host);
-          if (policyUrl.startsWith(ANTIGRAVITY_ORIGIN + '/')) {
-            siteOrigins.push(ANTIGRAVITY_EDITOR_PERMISSION);
-          }
-          const granted = await chrome.permissions.contains({ origins: siteOrigins });
-          if (!granted) return { status: 'no-permission', site } satisfies SiteStateResponse;
-          const schemes = await getSchemes();
-          const scheme =
-            // schemeId 为空 = 跟随当前方案（Popup 切换即生效）；
-            // 非空但已失效（方案被删）时同样回退当前方案
-            schemes.find((s) => s.id === site.schemeId && site.schemeId !== '') ??
-            schemes.find((s) => s.id === settings?.activeSchemeId) ??
-            schemes.find((s) => s.isDefault) ??
-            schemes[0];
-          if (!scheme || !scheme.enabled) {
-            return {
-              status: 'disabled',
-              site,
-              ...(scheme ? { scheme } : {}),
-            } satisfies SiteStateResponse;
-          }
-          if (sender.tab?.id != null) {
-            void chrome.scripting
-              .executeScript({
-                target: { tabId: sender.tab.id, frameIds: [sender.frameId ?? 0] },
-                files: ['content-scripts/clipboard-guard.js'],
-                world: 'MAIN',
-              })
-              .catch(() => {});
-          }
-          return { status: 'enabled', site, scheme } satisfies SiteStateResponse;
+          return getSiteState(msg.url, sender, true);
         }
+        case 'PREPARE_STABLE':
+        case 'COMMIT_STABLE':
+        case 'NEW_RESTORE_SCOPE':
+        case 'LIST_RESTORE_SCOPES':
+        case 'RESTORE_SCOPE':
+        case 'CLEAR_RESTORE_SCOPE':
+          return handleVaultMessage(msg, sender);
         case 'INCREMENT_COUNT':
           return await incrementDailyCount(msg.by ?? 1);
         case 'GET_DAILY_COUNT':

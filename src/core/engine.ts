@@ -16,6 +16,7 @@
  * 隐私红线（文档第 8 节）：本文件禁止 console.log 打印原文/映射。
  */
 import { getDetector } from './detectors';
+import { createTokenAllocator, tokenKind, type TokenAllocator } from './tokenization';
 import type { DesensitizeResult, Hit, ReplaceMode, Rule, Scheme } from './types';
 
 const TOKEN_START = '\uE000';
@@ -130,6 +131,7 @@ export function desensitize(
   scheme: Scheme,
   strict = false,
   review = false,
+  allocator?: TokenAllocator,
 ): DesensitizeResult {
   const start = Date.now();
   if (!text || !scheme?.enabled) {
@@ -187,6 +189,12 @@ export function desensitize(
           }
           break;
         }
+        case 'stable':
+          return (allocator ??= createTokenAllocator(text)).allocate(
+            rule.id,
+            original,
+            tokenKind(rule),
+          );
         case 'mask': {
           finalText = maskValue(original, rule.maskKeep, rule.maskKeepDomain);
           break;
@@ -215,7 +223,12 @@ export function desensitize(
         const finalText = replacement(original, args);
 
         // 还原映射：仅 numbered / fixed 且可逆（文档 4.7）；mask 不可逆不入表
-        if (rule.mode !== 'mask' && finalText && !ambiguous.has(finalText)) {
+        if (
+          rule.mode !== 'mask' &&
+          rule.mode !== 'stable' &&
+          finalText &&
+          !ambiguous.has(finalText)
+        ) {
           const existing = mapping.get(finalText);
           if (existing === undefined) mapping.set(finalText, original);
           else if (existing !== original) {
@@ -232,6 +245,7 @@ export function desensitize(
           replaced: finalText,
           index: -1, // 最终 pass 统一回填
           sourceIndex: -1,
+          ...(rule.mode === 'stable' && { stable: true as const }),
         });
         const token = encodeToken(literals.length + hitIndex);
 
@@ -269,7 +283,8 @@ export function desensitize(
             replaced: externalCapture ? '[MASKED]' : replacement(original, args),
             sourceIndex: offset + captureOffset(group, args),
             index: -1,
-            reversible: !externalCapture && rule.mode !== 'mask',
+            reversible: !externalCapture && rule.mode !== 'mask' && rule.mode !== 'stable',
+            ...(rule.mode === 'stable' && { stable: true as const }),
           });
           return full;
         });

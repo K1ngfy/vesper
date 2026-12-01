@@ -1,4 +1,5 @@
 import EngineWorker from './engine.worker?worker';
+import type { StableToken } from './tokenization';
 import type { DesensitizeResult, Scheme } from './types';
 
 let idleWorker: Worker | null = null;
@@ -21,7 +22,13 @@ function releaseWorker(worker: Worker): void {
 }
 
 /** Run in an extension page, where the worker URL and CSP belong to VESPER. */
-export function startEngineJob(text: string, scheme: Scheme, validate = false, review = false) {
+export function startEngineJob(
+  text: string,
+  scheme: Scheme,
+  validate = false,
+  review = false,
+  stable?: StableToken[],
+) {
   const worker = acquireWorker();
   let timer: ReturnType<typeof setTimeout>;
   let settled = false;
@@ -44,7 +51,7 @@ export function startEngineJob(text: string, scheme: Scheme, validate = false, r
     worker.onerror = () => finish(false, () => reject(new Error('engine-worker-error')));
     worker.onmessageerror = () => finish(false, () => reject(new Error('engine-message-error')));
     try {
-      worker.postMessage({ text, scheme, validate, review });
+      worker.postMessage({ text, scheme, validate, review, stable });
     } catch (error) {
       finish(false, () => reject(error));
     }

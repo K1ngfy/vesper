@@ -1,4 +1,5 @@
 import { startEngineJob } from '@/src/core/worker-job';
+import type { StableToken } from '@/src/core/tokenization';
 import type { Scheme, SiteMode } from '@/src/core/types';
 import { ENGINE_PORT } from '@/src/messages';
 
@@ -13,11 +14,21 @@ chrome.runtime.onConnect.addListener((port) => {
     job?.cancel();
   });
   port.onMessage.addListener(
-    async ({ text, scheme, mode }: { text: string; scheme: Scheme; mode: SiteMode }) => {
+    async ({
+      text,
+      scheme,
+      mode,
+      stable,
+    }: {
+      text: string;
+      scheme: Scheme;
+      mode: SiteMode;
+      stable?: StableToken[];
+    }) => {
       if (job) return;
       try {
         const review = mode === 'preview';
-        job = startEngineJob(text, scheme, false, review);
+        job = startEngineJob(text, scheme, false, review, stable);
         const result = await job.result;
         if (!connected) return;
         // Bound individual Chrome IPC messages even when matches outnumber input lines.
@@ -27,7 +38,7 @@ chrome.runtime.onConnect.addListener((port) => {
           ? result
           : mode === 'warn-only'
             ? { ...summary, output: '', mapping: {} }
-            : { ...summary, output, mapping };
+            : { ...summary, hits: hits.filter((hit) => hit.stable), output, mapping };
         const payload = JSON.stringify(response);
         for (let offset = 0; offset < payload.length && connected; offset += CHUNK_CHARS) {
           const end = offset + CHUNK_CHARS;

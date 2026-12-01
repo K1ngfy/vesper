@@ -14,7 +14,7 @@ export interface Scheme {
 }
 
 export type RuleType = 'keyword' | 'regex' | 'builtin';
-export type ReplaceMode = 'fixed' | 'numbered' | 'mask';
+export type ReplaceMode = 'fixed' | 'numbered' | 'mask' | 'stable';
 
 export interface Rule {
   id: string;
@@ -45,6 +45,8 @@ export interface Hit {
   sourceIndex: number;
   /** 可接替命中的完整替换是否支持还原。 */
   reversible?: boolean;
+  /** This hit has an independently scoped stable token. */
+  stable?: true;
 }
 
 export interface DesensitizeResult {

@@ -4,6 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import { applyRuleModeChange, desensitize, maskValue, testRule } from '../src/core/engine';
 import { createRestorer, restore } from '../src/core/restore';
+import {
+  acceptedStableTokens,
+  applyCommittedTokens,
+  createTokenAllocator,
+  isStableToken,
+} from '../src/core/tokenization';
 import { DETECTORS } from '../src/core/detectors';
 import type { BuiltinDetectorId, Rule, Scheme } from '../src/core/types';
 
@@ -424,5 +430,76 @@ describe('引擎通用行为', () => {
     const big = FIXTURE_INPUT.repeat(3000); // ~450KB 级文本
     const res = desensitize(big, fixtureScheme());
     expect(res.durationMs).toBeLessThan(100);
+  });
+});
+
+describe('stable random tokenization', () => {
+  const scheme = {
+    ...fixtureScheme(),
+    rules: [{ ...builtinRule('email'), mode: 'stable' as const }],
+  };
+
+  it('reuses an assigned value across jobs while isolating distinct originals and scopes', () => {
+    const text = 'a@example.com b@example.com a@example.com';
+    const first = desensitize(text, scheme);
+    const entries = acceptedStableTokens(first.hits);
+    expect(entries).toHaveLength(2);
+    expect(first.mapping).toEqual({});
+    expect(first.hits.map((hit) => hit.replaced)).toEqual([
+      entries[0]!.token,
+      entries[1]!.token,
+      entries[0]!.token,
+    ]);
+
+    const next = 'b@example.com a@example.com';
+    const reused = desensitize(next, scheme, true, false, createTokenAllocator(next, entries));
+    expect(reused.output).toBe(entries[1]!.token + ' ' + entries[0]!.token);
+    const isolated = desensitize(next, scheme);
+    expect(isolated.output).not.toContain(entries[0]!.token);
+    expect(isolated.output).not.toContain(entries[1]!.token);
+    expect(entries.every(({ token }) => isStableToken(token))).toBe(true);
+  });
+
+  it('retries source literals and collisions with existing or job-local tokens', () => {
+    const literal = '{{VSP_EMAIL_' + '0'.repeat(32) + '}}';
+    const existing = '{{VSP_EMAIL_' + '1'.repeat(32) + '}}';
+    const first = '{{VSP_EMAIL_' + '2'.repeat(32) + '}}';
+    const second = '{{VSP_EMAIL_' + '3'.repeat(32) + '}}';
+    const text = literal + ' a@example.com b@example.com';
+    const candidates = [literal, existing, first, first, second];
+    const allocator = createTokenAllocator(
+      text,
+      [{ ruleId: 'other', original: 'a@example.com', token: existing }],
+      () => candidates.shift()!,
+    );
+    const result = desensitize(text, scheme, true, false, allocator);
+    expect(result.output).toBe([literal, first, second].join(' '));
+    expect(candidates).toEqual([]);
+  });
+
+  it('rebinds only emitted hits without touching identical literals or cascading replacements', () => {
+    const text = 'a@example.com b@example.com';
+    const result = desensitize(text, scheme);
+    const [first, second] = acceptedStableTokens(result.hits);
+    const output = result.output + ' ' + first!.token;
+    expect(
+      applyCommittedTokens(output, result.hits, {
+        [first!.token]: second!.token,
+        [second!.token]: first!.token,
+      }),
+    ).toBe([second!.token, first!.token, first!.token].join(' '));
+  });
+
+  it('rule-test jobs use fresh temporary allocation and leave legacy modes unchanged', () => {
+    const sample = 'a@example.com a@example.com';
+    const rule = scheme.rules[0]!;
+    expect(testRule(sample, rule).output).not.toBe(testRule(sample, rule).output);
+    expect(testRule(sample, { ...rule, mode: 'fixed', replacement: 'EMAIL' }).output).toBe(
+      'EMAIL EMAIL',
+    );
+    expect(testRule(sample, { ...rule, mode: 'numbered' }).output).toBe('[EMAIL_1] [EMAIL_1]');
+    expect(testRule(sample, { ...rule, mode: 'mask', maskKeepDomain: true }).output).toBe(
+      '***@example.com ***@example.com',
+    );
   });
 });

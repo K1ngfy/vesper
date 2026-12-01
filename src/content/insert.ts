@@ -1,3 +1,4 @@
+import { stableBatchEnd } from '../core/tokenization';
 import { VESPER_SYNTHETIC_PASTE_MIME } from './clipboard-guard';
 
 type Field = HTMLTextAreaElement | HTMLInputElement;
@@ -170,6 +171,7 @@ async function insertRichText(
   text: string,
   insertBatch: (text: string) => boolean,
   canContinue: () => boolean,
+  stable: boolean,
 ): Promise<InsertOutcome> {
   const startedAt = performance.now();
   let offset = 0;
@@ -193,7 +195,8 @@ async function insertRichText(
     within(el, selection.getRangeAt(0));
   try {
     while (offset < text.length) {
-      const end = batchEnd(text, offset, size, lines);
+      const boundary = batchEnd(text, offset, size, lines);
+      const end = stable ? stableBatchEnd(text, offset, boundary) : boundary;
       const start = performance.now();
       if (!insertBatch(text.slice(offset, end))) return { status: 'incomplete', offset };
       offset = end;
@@ -279,7 +282,7 @@ export function captureInsertion(el: HTMLElement, event: Event) {
       return { undo, dispose: () => controller.abort() };
     },
     /** Return the start of the uninserted text, or null on completion. */
-    async insert(text: string, isCurrent: () => boolean): Promise<InsertOutcome> {
+    async insert(text: string, isCurrent: () => boolean, stable = false): Promise<InsertOutcome> {
       const canContinue = () =>
         isCurrent() && !edited && el.isConnected && getEditableTarget(el) === el;
       if (!canContinue()) return { status: 'incomplete', offset: 0 };
@@ -383,7 +386,7 @@ export function captureInsertion(el: HTMLElement, event: Event) {
         }
       };
       if (needsCaretBatch) {
-        return insertRichText(el, selection, text, insertCaretBatch, canContinue);
+        return insertRichText(el, selection, text, insertCaretBatch, canContinue, stable);
       }
       return insertCaretBatch(text) ? { status: 'inserted' } : { status: 'incomplete', offset: 0 };
     },
