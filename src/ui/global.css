@@ -85,22 +85,108 @@ body {
   cursor: pointer;
 }
 
-.vesper-review-panel {
-  flex: none;
-  max-height: 36%;
-  overflow: auto;
-  padding: 0.35rem 0.75rem;
-  border-top: 1px solid var(--vesper-border);
-  font-size: 0.75rem;
-}
-
-.vesper-review-panel .review-rows {
-  max-height: 8rem;
-  overflow: auto;
-}
-
 .vesper-scroll-text .vesper-mark-excluded {
   background: transparent;
   color: inherit;
   text-decoration: underline dotted;
+}
+
+/* 工作台顶部命中规则标签栏：单行横向滚动，保持紧凑 */
+.vesper-rule-bar {
+  scrollbar-width: thin;
+}
+
+.vesper-rule-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 16rem;
+  padding: 2px 8px;
+  border: 1px solid #d4d4d4;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: var(--vesper-text);
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.vesper-rule-chip:hover {
+  border-color: #737373;
+  background: #f5f5f5;
+}
+
+.vesper-rule-chip:focus-visible {
+  outline: 2px solid var(--vesper-accent);
+  outline-offset: 1px;
+}
+
+.vesper-rule-chip[aria-pressed='false'] {
+  border-style: dashed;
+  border-color: #d4d4d4;
+  background: #f5f5f5;
+  color: var(--vesper-text-dim);
+  opacity: 0.72;
+}
+
+.vesper-rule-chip[aria-pressed='false'] .vesper-rule-chip-name {
+  text-decoration: line-through;
+}
+
+.vesper-rule-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vesper-rule-chip-count {
+  flex: none;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--vesper-text-dim);
+}
+
+.vesper-rule-chip-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--vesper-text-dim);
+}
+
+.vesper-rule-chip:hover .vesper-rule-chip-close {
+  background: rgba(17, 17, 17, 0.08);
+  color: var(--vesper-text);
+}
+
+/* 工作台脱敏结果列左侧 Gutter 脱敏位置指示栏 */
+.vesper-gutter {
+  position: relative;
+  flex: none;
+  width: 14px;
+  background: #fafafa;
+  border-right: 1px solid var(--vesper-border);
+  user-select: none;
+  pointer-events: none;
+}
+
+.vesper-gutter-marker {
+  position: absolute;
+  left: 5px;
+  width: 4px;
+  border-radius: 2px;
+  background: #ef4444;
+  pointer-events: none;
 }

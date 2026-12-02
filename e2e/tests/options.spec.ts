@@ -43,7 +43,7 @@ async function openOptions(extCtx: BrowserContext, extensionId: string) {
   return page;
 }
 
-test('添加规则走弹窗：空内容报错、填写后确认入列', async ({ extCtx, extensionId }) => {
+test('添加规则走弹窗：空名称/空内容报错、填写后确认入列', async ({ extCtx, extensionId }) => {
   const page = await openOptions(extCtx, extensionId);
   const initialCount = await page.locator('[draggable="true"]').count();
 
@@ -53,12 +53,19 @@ test('添加规则走弹窗：空内容报错、填写后确认入列', async ({
   await expect(modal).toBeVisible();
   const confirm = page.getByTestId('confirm-add-rule');
 
-  // 直接点新增：报错且弹窗不关闭
+  // 1) 未填规则名称直接点新增：报名称必填且弹窗不关闭
+  await confirm.click();
+  await expect(modal.getByText('请先填写规则名称').first()).toBeVisible();
+  await expect(modal.getByLabel(/规则名称/)).toHaveAttribute('aria-invalid', 'true');
+  await expect(modal).toBeVisible();
+
+  // 2) 填写规则名称但未填匹配内容：报匹配内容必填且弹窗不关闭
+  await modal.getByLabel(/规则名称/).fill('公司名称');
   await confirm.click();
   await expect(modal.getByText('请先填写匹配内容（关键词或正则）')).toBeVisible();
   await expect(modal).toBeVisible();
 
-  // 填写关键字与替换文本后确认：弹窗关闭，规则卡片 +1（在弹窗内定位，避免命中背后卡片）
+  // 3) 填写关键字与替换文本后确认：弹窗关闭，规则卡片 +1（在弹窗内定位，避免命中背后卡片）
   await modal.getByPlaceholder('精确关键词原文').fill('星辰科技');
   await modal.getByPlaceholder(/替换文本/).fill('公司A');
   await confirm.click();
@@ -111,7 +118,7 @@ test('添加和编辑高置信检测器，Worker 试跑生成对应类型的稳�
     await expect(detector.getByRole('option', { name: option, exact: true })).toHaveCount(1);
   }
   await detector.selectOption('bank_card_luhn');
-  await modal.getByLabel('规则名称（可选）').fill(ruleName);
+  await modal.getByLabel(/规则名称/).fill(ruleName);
   await modal.getByLabel('替换方式').selectOption('stable');
 
   const output = modal.getByTestId('rule-test-output');
@@ -189,6 +196,7 @@ test('规则逐条展示、弹窗点击外部不误关、支持编辑已有规�
   await page.getByText('+ 关键词').click();
   const modal = page.getByTestId('add-rule-modal');
   await expect(modal).toBeVisible();
+  await modal.getByLabel(/规则名称/).fill('代号初版');
   const patternInput = modal.getByPlaceholder('精确关键词原文');
   await patternInput.fill('绝密代号');
   await modal.getByPlaceholder(/替换文本/).fill('[CODE]');
@@ -217,7 +225,7 @@ test('规则逐条展示、弹窗点击外部不误关、支持编辑已有规�
 
   const editModal = page.getByTestId('add-rule-modal');
   await expect(editModal.getByText('编辑规则')).toBeVisible();
-  await editModal.getByPlaceholder('规则名称（可选，便于识别）').fill('代号脱敏');
+  await editModal.getByLabel(/规则名称/).fill('代号脱敏');
   await editModal.getByPlaceholder(/替换文本/).fill('[SECRET_CODE]');
   await editModal.getByTestId('rule-test-input').fill('测试绝密代号');
   await expect(editModal.getByText('命中 1 处')).toBeVisible({ timeout: 5000 });
@@ -410,4 +418,58 @@ test('全局模式未授权时使用红色文字展示相关授权提示信息',
   expect(noticeRgb[0]).toBeGreaterThan(180);
   expect(noticeRgb[1]).toBeLessThan(70);
   expect(noticeRgb[2]).toBeLessThan(70);
+});
+
+test('历史未命名规则兼容：列表与工作台标签正常展示兜底名称，编辑保存时要求补全名称', async ({
+  extCtx,
+  extensionId,
+}) => {
+  const page = await openOptions(extCtx, extensionId);
+
+  // 注入一条历史遗留的空名称关键词规则
+  await page.evaluate(async () => {
+    const res = await chrome.storage.local.get('vesper:schemes');
+    const schemes = res['vesper:schemes'] as Array<{
+      rules: Array<Record<string, unknown>>;
+    }>;
+    schemes[0]!.rules.unshift({
+      id: 'legacy_unnamed_kw',
+      type: 'keyword',
+      enabled: true,
+      name: '',
+      pattern: '内部绝密项目',
+      replacement: '[PROJECT_X]',
+      mode: 'fixed',
+    });
+    await chrome.storage.local.set({ 'vesper:schemes': schemes });
+  });
+  await page.reload();
+  await expect(page.getByText('默认方案')).toBeVisible();
+
+  // 配置页列表用 pattern 兜底展示名称，不报错
+  const legacyRow = page.locator('[data-rule-id="legacy_unnamed_kw"]');
+  await expect(legacyRow).toContainText('内部绝密项目');
+
+  // 工作台正常执行该历史规则，且顶部规则标签显示兜底规则名而非仅显示数字
+  const wb = await extCtx.newPage();
+  await wb.goto(`chrome-extension://${extensionId}/workbench.html`);
+  await wb.locator('textarea').fill('关于内部绝密项目与内部绝密项目的进展');
+  const ruleBar = wb.getByTestId('workbench-rule-bar');
+  await expect(ruleBar).toBeVisible({ timeout: 5000 });
+  const chip = ruleBar.locator('.review-tag').first();
+  await expect(chip).toContainText('内部绝密项目');
+  await expect(chip).toContainText('2');
+  await wb.close();
+
+  // 在配置页编辑历史规则：直接保存提示名称必填，补全名称后可正常保存
+  await legacyRow.getByRole('button', { name: '编辑' }).click();
+  const modal = page.getByTestId('add-rule-modal');
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(modal.getByText('请先填写规则名称').first()).toBeVisible();
+  await expect(modal).toBeVisible();
+
+  await modal.getByLabel(/规则名称/).fill('核心项目词');
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(modal).toHaveCount(0);
+  await expect(legacyRow).toContainText('核心项目词');
 });

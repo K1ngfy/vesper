@@ -1,4 +1,5 @@
 import type { DesensitizeResult, Hit } from './types';
+import { zhCN } from '../i18n/zh-CN';
 
 export const REVIEW_PAGE_SIZE = 50;
 
@@ -42,7 +43,14 @@ export class RedactionReview {
       )
       .sort((a, b) => a.hit.sourceIndex - b.hit.sourceIndex);
     for (const { hit, id, primary } of this.entries) {
-      const rule = groups.get(hit.ruleId) ?? { id: hit.ruleId, name: hit.ruleName, count: 0 };
+      const displayName = hit.ruleName?.trim();
+      const existing = groups.get(hit.ruleId);
+      const rule = existing ?? {
+        id: hit.ruleId,
+        name: displayName || zhCN.options.ruleUnnamed,
+        count: 0,
+      };
+      if (displayName && rule.name === zhCN.options.ruleUnnamed) rule.name = displayName;
       rule.count++;
       groups.set(hit.ruleId, rule);
       if (primary) this.active.set(id, [hit]);

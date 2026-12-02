@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { desensitize } from '../src/core/engine';
+import { desensitize, resolveRuleName } from '../src/core/engine';
 import { RedactionReview, REVIEW_PAGE_SIZE } from '../src/core/redaction-review';
 import { acceptedStableTokens } from '../src/core/tokenization';
 import type { Rule, Scheme } from '../src/core/types';
+import { mergeLineRects } from '../src/ui/redaction-gutter';
 import { mapTextOffset } from '../src/ui/sync-scroll';
 
 function keyword(pattern: string, replacement: string, id = pattern): Rule {
@@ -154,5 +155,89 @@ describe('stable review candidates', () => {
     expect(r.result.output).toBe('a[MASKED]B[MASKED]');
     expect(acceptedStableTokens(r.result.hits)).toEqual([]);
     expect(r.result.mapping).toEqual({ B: 'Def' });
+  });
+});
+
+describe('rule name resolution and legacy fallback', () => {
+  it('resolves explicit names and falls back cleanly for legacy unnamed rules', () => {
+    expect(resolveRuleName({ name: '  项目代号  ', type: 'keyword', pattern: 'Apollo' })).toBe(
+      '项目代号',
+    );
+    expect(resolveRuleName({ name: '', type: 'keyword', pattern: '内部项目' })).toBe('内部项目');
+    expect(resolveRuleName({ name: '   ', type: 'regex', pattern: 'EMP-\\d+' })).toBe('EMP-\\d+');
+    expect(resolveRuleName({ name: '', type: 'builtin', pattern: 'email' })).toBe('邮箱');
+    expect(resolveRuleName({ name: '', type: 'keyword', pattern: '' })).toBe('未命名规则');
+  });
+
+  it('populates resolved rule names in engine hits and RedactionReview rules', () => {
+    const legacyKeyword: Rule = {
+      id: 'legacy-kw',
+      type: 'keyword',
+      enabled: true,
+      name: '',
+      pattern: '星辰科技',
+      replacement: '[ORG]',
+      mode: 'fixed',
+    };
+    const legacyBuiltin: Rule = {
+      id: 'legacy-email',
+      type: 'builtin',
+      enabled: true,
+      name: '   ',
+      pattern: 'email',
+      replacement: '[EMAIL_n]',
+      mode: 'numbered',
+    };
+    const r = review('星辰科技联系 a@example.com', [legacyKeyword, legacyBuiltin]);
+    expect(r.rules).toEqual([
+      { id: 'legacy-kw', name: '星辰科技', count: 1 },
+      { id: 'legacy-email', name: '邮箱', count: 1 },
+    ]);
+    expect(r.result.hits.map((h) => h.ruleName)).toEqual(['星辰科技', '邮箱']);
+  });
+
+  it('guards against empty hit.ruleName payloads in RedactionReview', () => {
+    const r = new RedactionReview('secret', {
+      output: '[X]',
+      hits: [
+        {
+          ruleId: 'r1',
+          ruleName: '   ',
+          original: 'secret',
+          replaced: '[X]',
+          index: 0,
+          sourceIndex: 0,
+        },
+      ],
+      mapping: { '[X]': 'secret' },
+      durationMs: 1,
+    });
+    expect(r.rules).toEqual([{ id: 'r1', name: '未命名规则', count: 1 }]);
+  });
+});
+
+describe('redaction gutter line merging', () => {
+  it('merges same-line hits and separates adjacent redacted lines', () => {
+    const markers = mergeLineRects([
+      { top: 12.2, height: 18 },
+      { top: 12.8, height: 18 },
+      { top: 32.1, height: 18 },
+      { top: 72.0, height: 18 },
+    ]);
+    expect(markers).toEqual([
+      { top: 14, height: 15 },
+      { top: 34, height: 14 },
+      { top: 74, height: 14 },
+    ]);
+  });
+
+  it('ignores invalid or zero-height rects and returns empty for no hits', () => {
+    expect(mergeLineRects([])).toEqual([]);
+    expect(
+      mergeLineRects([
+        { top: 10, height: 0 },
+        { top: Number.NaN, height: 18 },
+      ]),
+    ).toEqual([]);
   });
 });

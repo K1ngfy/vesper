@@ -51,6 +51,7 @@ function cloneRule(rule: Rule): Rule {
 
 /** 确认前校验：返回错误文案或 null */
 function validate(rule: Rule): string | null {
+  if (!rule.name.trim()) return t.options.errNameRequired;
   if (rule.type !== 'builtin' && !rule.pattern.trim()) return t.options.errPatternRequired;
   if (rule.type === 'regex') {
     try {
@@ -169,7 +170,11 @@ export default function AddRuleModal({ initialType, initialRule, onConfirm, onCa
 
         {/* 表单与多行测试预览主体 */}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <RuleForm rule={draft} onChange={setDraft} />
+          <RuleForm
+            rule={draft}
+            onChange={setDraft}
+            nameError={touched && !draft.name.trim() ? t.options.errNameRequired : undefined}
+          />
         </div>
 
         {/* 弹窗底部：校验错误 + 操作按钮 */}
@@ -189,7 +194,7 @@ export default function AddRuleModal({ initialType, initialRule, onConfirm, onCa
               className="rounded-md bg-[var(--vesper-accent)] px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
               onClick={() => {
                 setTouched(true);
-                if (!error) onConfirm(draft);
+                if (!error) onConfirm({ ...draft, name: draft.name.trim() });
               }}
             >
               {isEdit ? t.common.save : t.common.add}

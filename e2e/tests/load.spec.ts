@@ -262,6 +262,104 @@ test('工作台按实例撤销，高亮、规则标签与剪贴板保持一致',
   await page.close();
 });
 
+test('工作台移除命中清单，顶部规则标签栏横跨全宽且左侧 Gutter 红色标记精确对齐并随撤销更新', async ({
+  extCtx,
+  extensionId,
+}) => {
+  const page = await extCtx.newPage();
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.goto(`chrome-extension://${extensionId}/workbench.html`);
+
+  const input = page.locator('textarea');
+  const outputPane = page.getByTestId('workbench-pane-output');
+  const result = outputPane.locator('div.vesper-scroll-text');
+  const gutter = page.getByTestId('workbench-redaction-gutter');
+  const markers = gutter.getByTestId('gutter-marker');
+
+  // 第 1 行无脱敏，第 2 行双命中（邮箱 + 手机号），第 3 行无脱敏，第 4 行单命中（IPv4）
+  await input.fill(
+    [
+      '第一行普通文本没有敏感信息',
+      '第二行包含 a@example.com 以及 13812345678 两处',
+      '第三行依然是普通说明文本',
+      '第四行服务器地址 10.20.30.40',
+    ].join('\n'),
+  );
+
+  // 1) 不存在独立「命中清单」区域，顶部规则栏横跨整个内容区
+  await expect(page.getByText('命中清单')).toHaveCount(0);
+  const ruleBar = page.getByTestId('workbench-rule-bar');
+  await expect(ruleBar).toBeVisible({ timeout: 5000 });
+  const barBox = (await ruleBar.boundingBox())!;
+  const splitBox = (await page.getByTestId('workbench-split').boundingBox())!;
+  expect(Math.abs(barBox.x - splitBox.x)).toBeLessThan(2);
+  expect(Math.abs(barBox.width - splitBox.width)).toBeLessThan(2);
+  // 单行紧凑高度，不挤占编辑空间
+  expect(barBox.height).toBeLessThan(48);
+
+  // 三个命中的规则标签均显示完整规则名称（非纯数字）
+  const tags = ruleBar.locator('.review-tag');
+  await expect(tags).toHaveCount(3);
+  await expect(ruleBar).toContainText('邮箱');
+  await expect(ruleBar).toContainText('手机号');
+  await expect(ruleBar).toContainText('IPv4');
+
+  // 2) 左侧 Gutter 仅在发生脱敏的 2 行（第 2 行和第 4 行）显示红色标记，且与对应文本行垂直精确对齐
+  await expect(markers).toHaveCount(2);
+  const markerBg = await markers.first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(markerBg).toBe('rgb(239, 68, 68)');
+
+  const emailMarkBox = (await result.locator('mark', { hasText: '[EMAIL_1]' }).boundingBox())!;
+  const ipMarkBox = (await result.locator('mark', { hasText: '[IP_1]' }).boundingBox())!;
+  const firstMarkerBox = (await markers.nth(0).boundingBox())!;
+  const secondMarkerBox = (await markers.nth(1).boundingBox())!;
+  const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+  expect(Math.abs(centerY(firstMarkerBox) - centerY(emailMarkBox))).toBeLessThan(4);
+  expect(Math.abs(centerY(secondMarkerBox) - centerY(ipMarkBox))).toBeLessThan(4);
+
+  // 3) 单条撤销：第 2 行撤销邮箱后仍有手机号，因此第 2 行标记保留；再撤销手机号后第 2 行标记消失
+  await result.locator('mark', { hasText: '[EMAIL_1]' }).click();
+  await expect(markers).toHaveCount(2);
+  await result.locator('mark', { hasText: '[PHONE_1]' }).click();
+  await expect(markers).toHaveCount(1);
+  const remainingBox = (await markers.first().boundingBox())!;
+  expect(Math.abs(centerY(remainingBox) - centerY(ipMarkBox))).toBeLessThan(4);
+
+  // 4) 按规则标签取消 IPv4 脱敏：全部脱敏撤销，Gutter 标记清空；再次点击标签恢复
+  const ipTag = ruleBar.locator('.review-tag', { hasText: 'IPv4' });
+  await ipTag.click();
+  await expect(markers).toHaveCount(0);
+  await ipTag.click();
+  await expect(markers).toHaveCount(1);
+
+  // 5) 长文本超 500 条命中（超过 HIGHLIGHT_LIMIT）及窄屏换行后，Gutter 标记仍实时更新并与目标行对齐
+  const longLines = Array.from({ length: 1120 }, (_, i) =>
+    i % 2 === 0 ? `第${i}行 ${'x'.repeat(24)} user${i}@example.com` : `第${i}行普通内容`,
+  );
+  await input.fill(longLines.join('\n'));
+  // 560 个偶数行均有命中（超过 500 高亮上限的部分同样有 Gutter 标记）
+  await expect.poll(() => markers.count(), { timeout: 5000 }).toBeGreaterThanOrEqual(560);
+
+  // 缩窄视口触发文本折行，Gutter 标记自动重算并保持与底部内容同步滚动
+  await page.setViewportSize({ width: 640, height: 700 });
+  const scrollContainer = outputPane.locator('.overflow-auto').first();
+  await scrollContainer.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect
+    .poll(async () => {
+      const containerBox = (await scrollContainer.boundingBox())!;
+      const lastMarkerBox = (await markers.last().boundingBox())!;
+      return (
+        lastMarkerBox.y >= containerBox.y - 4 &&
+        lastMarkerBox.y <= containerBox.y + containerBox.height
+      );
+    })
+    .toBe(true);
+
+  await page.close();
+});
+
 test('侧边栏按文本位置双向滚动，布局变窄后仍对齐', async ({ extCtx, extensionId }) => {
   const page = await extCtx.newPage();
   await page.setViewportSize({ width: 380, height: 660 });

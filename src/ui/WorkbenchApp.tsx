@@ -25,7 +25,8 @@ import { t } from '../i18n';
 import { startEngineJob } from '../core/worker-job';
 import VesperLogo from './VesperLogo';
 import { RedactionReview } from '../core/redaction-review';
-import { mountReviewControls, toggleLabel } from './review-controls';
+import { toggleLabel } from './review-controls';
+import { useRedactionGutter } from './redaction-gutter';
 import { mapTextOffset, useSyncScroll } from './sync-scroll';
 
 const WORKER_THRESHOLD = 12 * 1024;
@@ -76,8 +77,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const resultTextRef = useRef<HTMLDivElement>(null);
-  const controlsRef = useRef<HTMLDivElement>(null);
-  const refreshControls = useRef<(() => void) | null>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
   const [revision, setRevision] = useState(0);
 
   const scheme = useMemo(
@@ -89,7 +89,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
   const review = useMemo(() => (base ? new RedactionReview(input, base) : null), [base, input]);
   const res = review?.result;
   const pending = Boolean(input && scheme && !res);
-  const hasEntries = Boolean(review?.entries.length);
+  const matchedRules = review?.rules ?? [];
 
   useEffect(() => {
     if (layout === 'vertical') return;
@@ -99,21 +99,6 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
     update();
     return () => query.removeEventListener('change', update);
   }, [layout]);
-
-  useEffect(() => {
-    const controls = controlsRef.current;
-    if (!controls || !review || mode !== 'desensitize') return;
-    refreshControls.current = mountReviewControls(
-      controls,
-      review,
-      () => setRevision((v) => v + 1),
-      true,
-    );
-    return () => {
-      refreshControls.current = null;
-      controls.replaceChildren();
-    };
-  }, [review, mode]);
 
   useEffect(() => {
     if (!base?.hits.length || !res || !scheme) return;
@@ -524,20 +509,20 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       parts.push(output.slice(cursor, hit.index));
       const toggle = () => {
         review.toggleEntry(hit.id);
-        refreshControls.current?.();
         setRevision((v) => v + 1);
       };
+      const ruleName = hit.ruleName?.trim() || t.options.ruleUnnamed;
       parts.push(
         <mark
           key={hit.sourceIndex}
           className={`vesper-mark ${hit.enabled ? 'vesper-mark-safe' : 'vesper-mark-excluded'}`}
           role="button"
           tabIndex={0}
-          aria-label={toggleLabel(hit.enabled, hit.ruleName)}
+          aria-label={toggleLabel(hit.enabled, ruleName)}
           title={
             hit.enabled
-              ? `${toggleLabel(true, hit.ruleName)}\n${hit.original}`
-              : toggleLabel(false, hit.ruleName)
+              ? `${toggleLabel(true, ruleName)}\n${hit.original}`
+              : toggleLabel(false, ruleName)
           }
           onClick={toggle}
           onKeyDown={(event) => {
@@ -602,6 +587,14 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
     edits,
     mode === 'restore' || Boolean(res),
   );
+  const gutterMarkers = useRedactionGutter(
+    resultTextRef,
+    gutterRef,
+    res?.output ?? '',
+    res?.hits,
+    revision,
+    mode === 'desensitize' && Boolean(res),
+  );
 
   const mappingSize = useMemo(() => Object.keys(lastMapping).length, [lastMapping]);
 
@@ -660,92 +653,150 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       </header>
 
       {mode === 'desensitize' ? (
-        <div
-          data-testid="workbench-split"
-          className={`flex min-h-0 flex-1 ${isVertical ? 'flex-col' : 'flex-row'}`}
-        >
-          {/* 原文输入区 */}
-          <div
-            data-testid="workbench-pane-input"
-            className={`flex flex-col ${
-              isVertical ? 'min-h-0 flex-1' : 'min-w-0 flex-1'
-            } ${dragOver ? 'bg-[#f3f4f6]' : ''}`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setDragOver(false);
-              }
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              const f = e.dataTransfer.files?.[0];
-              if (f) importFile(f);
-            }}
-          >
-            <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
-              <span>{t.workbench.original}</span>
-              <label className="ml-auto cursor-pointer rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]">
-                {t.workbench.importFile}
-                <input
-                  type="file"
-                  className="hidden"
-                  accept=".txt,.log,.md,.json,.csv"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) importFile(f);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-              <button
-                className="rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]"
-                onClick={() => setInput('')}
-              >
-                {t.common.clear}
-              </button>
-            </div>
-            <textarea
-              ref={inputRef}
-              className="vesper-scroll-text min-h-0 flex-1 resize-none bg-transparent p-3 outline-none"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="粘贴或拖入文本…"
-            />
-          </div>
-
-          {modeSwitch}
-          {/* 脱敏结果 + 命中清单 */}
-          <div
-            data-testid="workbench-pane-output"
-            className={`flex min-w-0 flex-col ${isVertical ? 'min-h-0 flex-1' : 'flex-1'}`}
-          >
-            <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
-              <span>{t.workbench.result}</span>
-              {pending && <span>{t.workbench.processing}</span>}
-              {res?.hits.some((hit) => hit.stable) && <span>{t.workbench.scopeSavedOnCopy}</span>}
-              <button
-                className="ml-auto rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)] disabled:opacity-50"
-                disabled={!res || copyBusy}
-                onClick={() => void copyRedactedResult()}
-              >
-                {t.workbench.copyResult}
-              </button>
-            </div>
-            <div ref={resultRef} className="min-h-0 flex-1 overflow-auto p-3">
-              <div ref={resultTextRef} className="vesper-scroll-text whitespace-pre-wrap">
-                {highlighted}
-                <span aria-hidden="true" className="select-none">
-                  {'\u200b'}
-                </span>
+        <>
+          {review && matchedRules.length > 0 && (
+            <div
+              data-testid="workbench-rule-bar"
+              role="region"
+              aria-label={t.workbench.matchedRules}
+              className="vesper-rule-bar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--vesper-border)] bg-neutral-50/70 px-3 py-1.5 text-xs"
+            >
+              <span className="shrink-0 text-[11px] font-medium text-[var(--vesper-text-dim)]">
+                {t.workbench.matchedRules}
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {matchedRules.map((rule) => {
+                  const enabled = !review.disabledRules.has(rule.id);
+                  const label = toggleLabel(enabled, rule.name);
+                  return (
+                    <button
+                      key={rule.id}
+                      type="button"
+                      className="review-tag vesper-rule-chip"
+                      aria-pressed={enabled}
+                      aria-label={label}
+                      title={label}
+                      onClick={() => {
+                        review.toggleRule(rule.id);
+                        setRevision((v) => v + 1);
+                      }}
+                    >
+                      <span className="vesper-rule-chip-name">{rule.name}</span>
+                      <span className="vesper-rule-chip-count">× {rule.count}</span>
+                      <span className="vesper-rule-chip-close" aria-hidden="true">
+                        {enabled ? '×' : '↶'}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            {hasEntries && <div ref={controlsRef} className="vesper-review-panel" />}
+          )}
+          <div
+            data-testid="workbench-split"
+            className={`flex min-h-0 flex-1 ${isVertical ? 'flex-col' : 'flex-row'}`}
+          >
+            {/* 原文输入区 */}
+            <div
+              data-testid="workbench-pane-input"
+              className={`flex flex-col ${
+                isVertical ? 'min-h-0 flex-1' : 'min-w-0 flex-1'
+              } ${dragOver ? 'bg-[#f3f4f6]' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setDragOver(false);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f) importFile(f);
+              }}
+            >
+              <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
+                <span>{t.workbench.original}</span>
+                <label className="ml-auto cursor-pointer rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]">
+                  {t.workbench.importFile}
+                  <input
+                    type="file"
+                    className="hidden"
+                    accept=".txt,.log,.md,.json,.csv"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) importFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                <button
+                  className="rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]"
+                  onClick={() => setInput('')}
+                >
+                  {t.common.clear}
+                </button>
+              </div>
+              <textarea
+                ref={inputRef}
+                className="vesper-scroll-text min-h-0 flex-1 resize-none bg-transparent p-3 outline-none"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="粘贴或拖入文本…"
+              />
+            </div>
+
+            {modeSwitch}
+            {/* 脱敏结果 + 左侧脱敏位置指示栏 */}
+            <div
+              data-testid="workbench-pane-output"
+              className={`flex min-w-0 flex-col ${isVertical ? 'min-h-0 flex-1' : 'flex-1'}`}
+            >
+              <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
+                <span>{t.workbench.result}</span>
+                {pending && <span>{t.workbench.processing}</span>}
+                {res?.hits.some((hit) => hit.stable) && <span>{t.workbench.scopeSavedOnCopy}</span>}
+                <button
+                  className="ml-auto rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)] disabled:opacity-50"
+                  disabled={!res || copyBusy}
+                  onClick={() => void copyRedactedResult()}
+                >
+                  {t.workbench.copyResult}
+                </button>
+              </div>
+              <div ref={resultRef} className="min-h-0 flex-1 overflow-auto">
+                <div className="relative flex min-h-full">
+                  <div
+                    ref={gutterRef}
+                    data-testid="workbench-redaction-gutter"
+                    aria-hidden="true"
+                    className="vesper-gutter"
+                  >
+                    {gutterMarkers.map((marker) => (
+                      <span
+                        key={`${marker.top}-${marker.height}`}
+                        data-testid="gutter-marker"
+                        className="vesper-gutter-marker"
+                        style={{ top: `${marker.top}px`, height: `${marker.height}px` }}
+                      />
+                    ))}
+                  </div>
+                  <div className="min-w-0 flex-1 py-3 pr-3 pl-2.5">
+                    <div ref={resultTextRef} className="vesper-scroll-text whitespace-pre-wrap">
+                      {highlighted}
+                      <span aria-hidden="true" className="select-none">
+                        {'\u200b'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+        </>
       ) : (
         /* 还原模式（4.7） */
         <div

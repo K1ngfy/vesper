@@ -18,6 +18,17 @@
 import { getDetector } from './detectors';
 import { createTokenAllocator, tokenKind, type TokenAllocator } from './tokenization';
 import type { DesensitizeResult, Detector, Hit, ReplaceMode, Rule, Scheme } from './types';
+import { zhCN } from '../i18n/zh-CN';
+
+/** 解析规则展示名：优先使用用户配置的名称，历史未命名规则按检测器名或匹配内容兜底 */
+export function resolveRuleName(rule: Pick<Rule, 'name' | 'type' | 'pattern'>): string {
+  const trimmed = rule.name?.trim();
+  if (trimmed) return trimmed;
+  if (rule.type === 'builtin') {
+    return getDetector(rule.pattern)?.name || rule.pattern.trim() || zhCN.options.ruleUnnamed;
+  }
+  return rule.pattern?.trim() || zhCN.options.ruleUnnamed;
+}
 
 const TOKEN_START = '\uE000';
 const TOKEN_END = '\uE001';
@@ -166,6 +177,7 @@ export function desensitize(
 
   for (const rule of scheme.rules) {
     if (!rule.enabled) continue;
+    const ruleName = resolveRuleName(rule);
 
     // numbered 模式的同值一致缓存（每规则独立编号空间）
     const numberedCache = new Map<string, string>();
@@ -253,7 +265,7 @@ export function desensitize(
         const hitIndex = hits.length;
         hits.push({
           ruleId: rule.id,
-          ruleName: rule.name,
+          ruleName,
           original,
           replaced: finalText,
           index: -1, // 最终 pass 统一回填
@@ -292,7 +304,7 @@ export function desensitize(
           const offset = args.at(hasNamedGroups ? -3 : -2) as number;
           alternatives.push({
             ruleId: rule.id,
-            ruleName: rule.name,
+            ruleName,
             original,
             replaced: externalCapture ? '[MASKED]' : replacement(original, args),
             sourceIndex: offset + captureOffset(group, args),

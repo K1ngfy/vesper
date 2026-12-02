@@ -3,6 +3,7 @@
  * 展示执行顺序编号、类型徽标、规则名称、匹配与替换摘要、替换方式、启停开关、编辑与删除操作。
  */
 import { getDetector } from '../../core/detectors';
+import { resolveRuleName } from '../../core/engine';
 import type { Rule } from '../../core/types';
 import { t } from '../../i18n';
 import Toggle from '../Toggle';
@@ -128,7 +129,7 @@ export default function RuleCard({
   onDragEnd,
 }: Props) {
   const detector = rule.type === 'builtin' ? getDetector(rule.pattern) : undefined;
-  const displayName = rule.name.trim() || detector?.name || rule.pattern || t.options.ruleUnnamed;
+  const displayName = resolveRuleName(rule);
   const patternSummary = getPatternSummary(rule);
   const replacementSummary = getReplacementSummary(rule);
   const optionTags = getOptionTags(rule);

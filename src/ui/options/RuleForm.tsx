@@ -4,6 +4,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { DETECTOR_LIST } from '../../core/detectors';
+import { resolveRuleName } from '../../core/engine';
 import { startEngineJob } from '../../core/worker-job';
 import type { DesensitizeResult, Rule } from '../../core/types';
 import { t } from '../../i18n';
@@ -13,6 +14,8 @@ interface Props {
   onChange: (rule: Rule) => void;
   /** 是否显示多行「即时测试预览」测试台（默认显示） */
   showTest?: boolean;
+  /** 规则名称非空校验错误文案 */
+  nameError?: string;
 }
 
 const NUMBER_SLOT_RE = /(?<![A-Za-z0-9])n(?![A-Za-z0-9])/;
@@ -35,7 +38,7 @@ function validateRegexSyntax(pattern: string, rawFlags?: string): string | null 
   }
 }
 
-export default function RuleForm({ rule, onChange, showTest = true }: Props) {
+export default function RuleForm({ rule, onChange, showTest = true, nameError }: Props) {
   const [sample, setSample] = useState('');
   const [testRes, setTestRes] = useState<DesensitizeResult | null>(null);
   const [testErr, setTestErr] = useState('');
@@ -130,7 +133,7 @@ export default function RuleForm({ rule, onChange, showTest = true }: Props) {
         <mark
           key={i}
           className="vesper-mark"
-          title={`${h.ruleName || rule.pattern}：${h.original}`}
+          title={`${h.ruleName || resolveRuleName(rule)}：${h.original}`}
         >
           {h.replaced}
         </mark>,
@@ -139,7 +142,7 @@ export default function RuleForm({ rule, onChange, showTest = true }: Props) {
     });
     parts.push(testRes.output.slice(cursor));
     return parts;
-  }, [testRes, rule.pattern]);
+  }, [testRes, rule]);
 
   return (
     <div className="space-y-4 text-sm">
@@ -148,13 +151,24 @@ export default function RuleForm({ rule, onChange, showTest = true }: Props) {
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
             {t.options.ruleFieldName}
+            <span className="ml-0.5 text-red-600" aria-hidden="true">
+              *
+            </span>
           </span>
           <input
-            className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-black"
+            required
+            aria-required="true"
+            aria-invalid={Boolean(nameError)}
+            className={`w-full rounded-md border bg-white px-2.5 py-1.5 text-xs outline-none ${
+              nameError
+                ? 'border-red-500 focus:border-red-600'
+                : 'border-[var(--vesper-border)] focus:border-black'
+            }`}
             value={rule.name}
             onChange={(e) => update({ name: e.target.value })}
             placeholder={t.options.ruleNamePlaceholder}
           />
+          {nameError && <span className="mt-1 block text-[11px] text-red-600">{nameError}</span>}
         </label>
 
         <label className="block sm:col-span-2">
