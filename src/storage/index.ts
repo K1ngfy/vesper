@@ -46,6 +46,8 @@ export interface Settings {
   excludeHosts: string[];
   /** 是否定期自动通过公开 GitHub Releases API 检查版本更新（默认开） */
   autoCheckUpdate?: boolean;
+  /** 本地解压加载的扩展目录（用于生成一键复制更新命令，默认 ~/.vesper/extension） */
+  installDir?: string;
 }
 
 export interface MappingRecord {

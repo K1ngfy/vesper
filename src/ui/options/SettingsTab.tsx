@@ -4,6 +4,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
+  buildUpdateCommand,
+  DEFAULT_INSTALL_DIR,
   GITHUB_RELEASES_URL,
   GITHUB_REPO_URL,
   hasAvailableUpdate,
@@ -31,8 +33,10 @@ export default function SettingsTab() {
   const [updateState, setUpdateState] = useState<UpdateState | undefined>(undefined);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [notice, setNotice] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const copiedTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     void ensureSeeded()
@@ -47,8 +51,25 @@ export default function SettingsTab() {
       }
     };
     chrome.storage.onChanged.addListener(onChange);
-    return () => chrome.storage.onChanged.removeListener(onChange);
+    return () => {
+      window.clearTimeout(copiedTimerRef.current);
+      chrome.storage.onChanged.removeListener(onChange);
+    };
   }, []);
+
+  async function onCopyUpdateCmd() {
+    if (!updateState?.latestVersion) return;
+    const cmd = buildUpdateCommand(updateState.latestVersion, settings?.installDir);
+    if (!cmd) return;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCmd(true);
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedCmd(false), 2000);
+    } catch {
+      // 忽略剪贴板写入异常
+    }
+  }
 
   async function update(patch: Partial<Settings>) {
     if (!settings) return;
@@ -166,6 +187,21 @@ export default function SettingsTab() {
             onChange={(v) => void update({ autoCheckUpdate: v })}
           />
         </label>
+
+        <label className="block rounded-lg border border-[var(--vesper-border)] bg-white px-4 py-3 text-sm">
+          <span className="font-medium">{t.options.installDir}</span>
+          <span className="mt-1 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
+            {t.options.installDirDesc}
+          </span>
+          <input
+            type="text"
+            data-testid="settings-install-dir"
+            value={settings?.installDir ?? ''}
+            placeholder={DEFAULT_INSTALL_DIR}
+            onChange={(e) => void update({ installDir: e.target.value })}
+            className="mt-2 w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs text-[var(--vesper-text)] focus:border-black focus:outline-none"
+          />
+        </label>
       </section>
 
       <section className="flex gap-3">
@@ -244,14 +280,32 @@ export default function SettingsTab() {
               <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
               {t.options.updateAvailableText(updateState.latestVersion)}
             </span>
-            <a
-              href={updateState.releaseUrl ?? GITHUB_RELEASES_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded bg-black px-2.5 py-1 font-medium text-white hover:bg-neutral-800"
-            >
-              {t.options.downloadUpdate}
-            </a>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="settings-copy-update-cmd"
+                onClick={() => void onCopyUpdateCmd()}
+                className="rounded bg-black px-2.5 py-1 font-medium text-white hover:bg-neutral-800"
+              >
+                {copiedCmd ? t.options.copiedUpdateCmd : t.options.copyUpdateCmd}
+              </button>
+              <button
+                type="button"
+                data-testid="settings-reload-extension"
+                onClick={() => chrome.runtime.reload()}
+                className="rounded border border-red-300 bg-white px-2.5 py-1 font-medium text-red-900 hover:border-red-500"
+              >
+                {t.options.reloadExtension}
+              </button>
+              <a
+                href={updateState.releaseUrl ?? GITHUB_RELEASES_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded border border-red-300 bg-white px-2.5 py-1 font-medium text-red-900 hover:border-red-500"
+              >
+                {t.options.downloadUpdate}
+              </a>
+            </div>
           </div>
         )}
         {updateMsg && !hasUpdate && (

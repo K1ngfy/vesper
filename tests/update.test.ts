@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildReleaseZipUrl,
+  buildUpdateCommand,
   compareVersions,
+  DEFAULT_INSTALL_DIR,
   GITHUB_RELEASES_URL,
   hasAvailableUpdate,
   isNewerVersion,
   normalizeVersion,
   parseGithubReleasePayload,
+  sanitizeInstallDir,
   sanitizeReleaseUrl,
+  shellQuotePath,
 } from '../src/core/update';
 
 describe('版本比较与 GitHub Release 解析', () => {
@@ -65,5 +70,45 @@ describe('版本比较与 GitHub Release 解析', () => {
     expect(sanitizeReleaseUrl('https://github.com/other/repo/releases/tag/v1.0.0')).toBe(
       GITHUB_RELEASES_URL,
     );
+  });
+
+  it('buildReleaseZipUrl 仅接受合法正式版本号，拒绝非法或预发布版本', () => {
+    expect(buildReleaseZipUrl('0.3.5')).toBe(
+      'https://github.com/K1ngfy/vesper/releases/download/v0.3.5/vesper-0.3.5-chrome.zip',
+    );
+    expect(buildReleaseZipUrl('v1.2.3+meta')).toBe(
+      'https://github.com/K1ngfy/vesper/releases/download/v1.2.3/vesper-1.2.3-chrome.zip',
+    );
+    expect(buildReleaseZipUrl('0.4.0-rc.1')).toBe('');
+    expect(buildReleaseZipUrl('0.3.5; rm -rf /')).toBe('');
+    expect(buildReleaseZipUrl('')).toBe('');
+  });
+
+  it('sanitizeInstallDir 过滤换行与危险目录并回退默认目录', () => {
+    expect(sanitizeInstallDir()).toBe(DEFAULT_INSTALL_DIR);
+    expect(sanitizeInstallDir('   ')).toBe(DEFAULT_INSTALL_DIR);
+    expect(sanitizeInstallDir('/')).toBe(DEFAULT_INSTALL_DIR);
+    expect(sanitizeInstallDir('~')).toBe(DEFAULT_INSTALL_DIR);
+    expect(sanitizeInstallDir('~/')).toBe(DEFAULT_INSTALL_DIR);
+    expect(sanitizeInstallDir('$HOME')).toBe(DEFAULT_INSTALL_DIR);
+    expect(sanitizeInstallDir('~/.vesper/ext/\nrm -rf /')).toBe('~/.vesper/ext/rm -rf');
+    expect(sanitizeInstallDir('/Users/me/vesper/')).toBe('/Users/me/vesper');
+  });
+
+  it('shellQuotePath 安全处理家目录展开、空格与 shell 特殊字符', () => {
+    expect(shellQuotePath('~/.vesper/extension')).toBe('"$HOME/"\'.vesper/extension\'');
+    expect(shellQuotePath('/Users/my dir/$(whoami)')).toBe("'/Users/my dir/$(whoami)'");
+    expect(shellQuotePath("/tmp/a'b")).toBe("'/tmp/a'\\''b'");
+  });
+
+  it('buildUpdateCommand 生成校验 manifest.json 的安全单行更新命令', () => {
+    const cmd = buildUpdateCommand('v0.3.5');
+    expect(cmd).toContain('d="$HOME/"\'.vesper/extension\'');
+    expect(cmd).toContain(
+      "curl -fsSL 'https://github.com/K1ngfy/vesper/releases/download/v0.3.5/vesper-0.3.5-chrome.zip'",
+    );
+    expect(cmd).toContain('test -f "$t/out/manifest.json"');
+    expect(cmd).toContain('find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +');
+    expect(buildUpdateCommand('invalid')).toBe('');
   });
 });

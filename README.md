@@ -32,7 +32,9 @@ VESPER 是一款浏览器扩展（Chrome / Edge，Manifest V3）：在文本粘�
 
 ### 方式一：下载打包好的扩展（普通用户）
 
-到 [Releases](https://github.com/K1ngfy/vesper/releases) 下载最新 `vesper-x.x.x-chrome.zip`，解压后在 `chrome://extensions` 打开"开发者模式" → "加载已解压的扩展程序" → 选解压目录。
+到 [Releases](https://github.com/K1ngfy/vesper/releases) 下载最新 `vesper-x.x.x-chrome.zip`，建议解压到固定目录（默认 `~/.vesper/extension`），在 `chrome://extensions` 打开"开发者模式" → "加载已解压的扩展程序" → 选该目录。
+
+> **快速更新**：后台定时检测到新正式版后，浏览器工具栏扩展图标会显示红色角标 `1`。点开 Popup 点击「复制更新命令」并在终端运行（可在「设置 → 本地扩展目录」自定义路径），完成后点「重载扩展」即可生效，无需手动下载解压。
 
 ### 方式二：从源码构建（开发者）
 

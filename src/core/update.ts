@@ -11,6 +11,7 @@ export const GITHUB_REPO = 'K1ngfy/vesper';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO}`;
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
 export const GITHUB_LATEST_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+export const DEFAULT_INSTALL_DIR = '~/.vesper/extension';
 
 export interface UpdateState {
   checkedAt: number;
@@ -143,4 +144,57 @@ export function parseGithubReleasePayload(payload: unknown, checkedAt = Date.now
     releaseUrl: sanitizeReleaseUrl(data.html_url),
     ...(typeof data.published_at === 'string' ? { publishedAt: data.published_at } : {}),
   };
+}
+
+/** 根据规范化后的正式版版本号生成官方 Release zip 下载地址；非法或预发布版本返回空串 */
+export function buildReleaseZipUrl(version: string): string {
+  const normalized = normalizeVersion(version);
+  if (!normalized || normalized.includes('-')) return '';
+  return `${GITHUB_RELEASES_URL}/download/v${normalized}/vesper-${normalized}-chrome.zip`;
+}
+
+/** 清洗本地安装目录路径，剥离控制字符与换行；留空或指向根目录/家目录本身时回退默认目录 */
+export function sanitizeInstallDir(dir?: string): string {
+  const cleaned = (dir ?? '')
+    .replace(/[\r\n\0]/g, '')
+    .trim()
+    .replace(/\/+$/, '')
+    .trim();
+  if (!cleaned || cleaned === '~' || cleaned === '.' || cleaned === '..' || cleaned === '$HOME') {
+    return DEFAULT_INSTALL_DIR;
+  }
+  return cleaned;
+}
+
+/** 将路径安全转义为 POSIX sh/zsh/bash 字面量（允许前导 ~ 展开为 $HOME，其余字符完全不展开） */
+export function shellQuotePath(path: string): string {
+  const escapeSingle = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  if (path === '~') return '"$HOME"';
+  if (path.startsWith('~/')) {
+    const rest = path.slice(2);
+    return rest ? `"$HOME/"${escapeSingle(rest)}` : '"$HOME"';
+  }
+  return escapeSingle(path);
+}
+
+/**
+ * 生成供 macOS / Linux 终端粘贴执行的一行更新命令：
+ * - 仅从官方 GitHub Releases 下载指定正式版 zip（不执行任何远程脚本）；
+ * - 先解压到临时目录并校验 manifest.json 存在，再安全替换目标目录内容。
+ */
+export function buildUpdateCommand(version: string, installDir?: string): string {
+  const zipUrl = buildReleaseZipUrl(version);
+  if (!zipUrl) return '';
+  const dirExpr = shellQuotePath(sanitizeInstallDir(installDir));
+  return [
+    `d=${dirExpr}`,
+    't=$(mktemp -d)',
+    `curl -fsSL '${zipUrl}' -o "$t/vesper.zip"`,
+    'unzip -qo "$t/vesper.zip" -d "$t/out"',
+    'test -f "$t/out/manifest.json"',
+    'mkdir -p "$d"',
+    'find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +',
+    'cp -R "$t/out"/. "$d"/',
+    'rm -rf "$t"',
+  ].join(' && ');
 }
