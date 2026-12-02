@@ -301,7 +301,6 @@ export function showPreview(
   };
   updateHint();
   title.appendChild(hint);
-  dialog.appendChild(title);
 
   const rows = document.createElement('div');
   rows.className = 'rows';
@@ -422,8 +421,6 @@ export function showPreview(
     renderTextPreview();
   }
 
-  dialog.append(rows);
-
   const footer = document.createElement('div');
   footer.className = 'footer';
 
@@ -434,7 +431,6 @@ export function showPreview(
   const confirmBtn = makeButton(t.content.btnDesensitizedPaste, 'confirm', 'btn');
   actionBar.append(cancelBtn, originalBtn, confirmBtn);
   footer.appendChild(actionBar);
-  dialog.appendChild(footer);
 
   confirmBtn.addEventListener('click', (event) => {
     if (!event.isTrusted) return;
@@ -460,9 +456,10 @@ export function showPreview(
   shadow.appendChild(dialog);
   activePreview = dialog;
   try {
+    // 先对空 dialog 调用 showModal() 再挂载含按钮的子节点，避免 Chromium 在跨源 iframe 中
+    // 执行 dialog 隐式 autofocus 时报 "Blocked autofocusing on a <button> element in a cross-origin subframe."
     dialog.showModal();
-    // 跨源 iframe（如嵌入式编辑器）下 HTML autofocus 会被 Chromium 拦截并记入扩展报错，
-    // 改为在 showModal() 后显式聚焦取消按钮，既保持默认焦点行为又避免触发跨源 autofocus 拦截。
+    dialog.append(title, rows, footer);
     cancelBtn.focus({ preventScroll: true });
   } catch (error) {
     closePreview();
