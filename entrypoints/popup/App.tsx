@@ -8,7 +8,12 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { Scheme, SiteRule, SiteScope } from '@/src/core/types';
-import { hasAvailableUpdate, type UpdateState } from '@/src/core/update';
+import {
+  buildUpdateCommand,
+  GITHUB_RELEASES_URL,
+  hasAvailableUpdate,
+  type UpdateState,
+} from '@/src/core/update';
 import { sendMessage, type SiteStateResponse } from '@/src/messages';
 import {
   ensureSeeded,
@@ -44,6 +49,9 @@ export default function App() {
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | undefined>(undefined);
+  const [installDir, setInstallDir] = useState<string | undefined>(undefined);
+  const [copiedCmd, setCopiedCmd] = useState(false);
+  const copiedTimerRef = useRef<number | undefined>(undefined);
   const windowIdRef = useRef<number | undefined>(undefined);
   const tabIdRef = useRef<number | undefined>(undefined);
   const bypassNativeSidePanelRef = useRef(false);
@@ -140,6 +148,7 @@ export default function App() {
       if (settings) {
         setGlobalEnabled(settings.globalEnabled);
         setScope(settings.siteScope ?? 'list');
+        setInstallDir(settings.installDir);
       }
       setUpdateState(upd);
       const effectiveScheme =
@@ -159,9 +168,24 @@ export default function App() {
     chrome.storage.onChanged.addListener(onChange);
     return () => {
       window.clearTimeout(arcStyleTimer);
+      window.clearTimeout(copiedTimerRef.current);
       chrome.storage.onChanged.removeListener(onChange);
     };
   }, []);
+
+  async function copyUpdateCmd() {
+    if (!updateState?.latestVersion) return;
+    const cmd = buildUpdateCommand(updateState.latestVersion, installDir);
+    if (!cmd) return;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCmd(true);
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedCmd(false), 2000);
+    } catch {
+      // 忽略剪贴板写入受限时的异常
+    }
+  }
 
   async function toggleGlobal() {
     const settings = await getSettings();
@@ -333,6 +357,46 @@ export default function App() {
         </div>
       </div>
       <div className="mb-3 text-[11px] text-[var(--vesper-text-dim)]">{t.slogan}</div>
+
+      {hasUpdate && updateState?.latestVersion && (
+        <div
+          data-testid="popup-update-banner"
+          className="mb-3 rounded-md border border-red-200 bg-red-50/80 px-2.5 py-2 text-xs text-red-900"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
+              {t.options.updateAvailableText(updateState.latestVersion)}
+            </span>
+            <a
+              href={updateState.releaseUrl ?? GITHUB_RELEASES_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] text-red-700 underline hover:text-red-900"
+            >
+              {t.options.updateDetails}
+            </a>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="popup-copy-update-cmd"
+              onClick={() => void copyUpdateCmd()}
+              className="flex-1 rounded bg-black px-2 py-1 text-[11px] font-medium text-white hover:bg-neutral-800"
+            >
+              {copiedCmd ? t.options.copiedUpdateCmd : t.options.copyUpdateCmd}
+            </button>
+            <button
+              type="button"
+              data-testid="popup-reload-extension"
+              onClick={() => chrome.runtime.reload()}
+              className="rounded border border-red-300 bg-white px-2 py-1 text-[11px] font-medium text-red-900 hover:border-red-500"
+            >
+              {t.options.reloadExtension}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="mb-3">
         <div className="mb-1 text-xs text-[var(--vesper-text-dim)]">{t.popup.activeScheme}</div>

@@ -30,6 +30,7 @@ import {
   pushMapping,
   saveUpdateState,
   stableVault,
+  UPDATE_STATE_KEY,
   updateSettings,
   urlToHost,
 } from '@/src/storage';
@@ -40,6 +41,7 @@ import { genId } from '@/src/core/presets';
 import { restore } from '@/src/core/restore';
 import {
   GITHUB_LATEST_API_URL,
+  hasAvailableUpdate,
   parseGithubReleasePayload,
   type UpdateState,
 } from '@/src/core/update';
@@ -49,6 +51,28 @@ const UPDATE_ALARM_NAME = 'vesper-check-update';
 const UPDATE_CHECK_INTERVAL_MINUTES = 12 * 60; // 12 小时定期检查
 const UPDATE_CHECK_INTERVAL_MS = UPDATE_CHECK_INTERVAL_MINUTES * 60 * 1000;
 let checkingUpdate: Promise<UpdateState> | undefined;
+
+async function syncUpdateBadge(state?: UpdateState): Promise<void> {
+  if (!chrome.action) return;
+  const resolved = state ?? (await getUpdateState());
+  const currentVersion = chrome.runtime.getManifest().version;
+  const available =
+    hasAvailableUpdate(currentVersion, resolved) && Boolean(resolved?.latestVersion);
+  try {
+    await chrome.action.setBadgeText({ text: available ? '1' : '' });
+    if (available) {
+      await chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
+      await chrome.action.setBadgeTextColor?.({ color: '#ffffff' });
+      await chrome.action.setTitle({
+        title: `VESPER · 发现新版本 v${resolved!.latestVersion}`,
+      });
+    } else {
+      await chrome.action.setTitle({ title: 'VESPER' });
+    }
+  } catch {
+    // 部分测试环境或受限上下文下 action badge API 可能不可用
+  }
+}
 
 async function doCheckForUpdates(): Promise<UpdateState> {
   const previous = await getUpdateState();
@@ -65,6 +89,7 @@ async function doCheckForUpdates(): Promise<UpdateState> {
     if (resp.status === 404) {
       const next: UpdateState = { checkedAt: Date.now() };
       await saveUpdateState(next);
+      await syncUpdateBadge(next);
       return next;
     }
     if (!resp.ok) {
@@ -81,6 +106,7 @@ async function doCheckForUpdates(): Promise<UpdateState> {
         }
       : parsed;
     await saveUpdateState(next);
+    await syncUpdateBadge(next);
     return next;
   } catch (err) {
     const message =
@@ -823,6 +849,7 @@ export default defineBackground(() => {
       Promise.all([
         syncContentScriptRegistrations(),
         syncUpdateAlarm(),
+        syncUpdateBadge(),
         chrome.alarms.get(VAULT_ALARM).then((alarm) => {
           if (!alarm) return chrome.alarms.create(VAULT_ALARM, { periodInMinutes: 1 });
         }),
@@ -833,13 +860,13 @@ export default defineBackground(() => {
   chrome.runtime.onInstalled.addListener(() => {
     // 右键菜单：打开工作台 + 选中即脱敏（文档 T7）
     void setupContextMenus();
-    void ready.then(syncUpdateAlarm).catch(() => {});
+    void ready.then(() => Promise.all([syncUpdateAlarm(), syncUpdateBadge()])).catch(() => {});
   });
 
   // 浏览器启动时补一次菜单与更新检查定时器
   chrome.runtime.onStartup.addListener(() => {
     void setupContextMenus();
-    void ready.then(syncUpdateAlarm).catch(() => {});
+    void ready.then(() => Promise.all([syncUpdateAlarm(), syncUpdateBadge()])).catch(() => {});
   });
 
   chrome.alarms?.onAlarm.addListener((alarm) => {
@@ -859,6 +886,9 @@ export default defineBackground(() => {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes['vesper:settings']) {
       void syncUpdateAlarm();
+    }
+    if (area === 'local' && changes[UPDATE_STATE_KEY]) {
+      void syncUpdateBadge(changes[UPDATE_STATE_KEY].newValue as UpdateState | undefined);
     }
   });
 

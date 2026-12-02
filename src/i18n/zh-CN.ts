@@ -220,6 +220,13 @@ export const zhCN = {
     updateAvailableBadge: '有可用新版本',
     updateAvailableText: (v: string) => `发现新版本 v${v}`,
     downloadUpdate: '前往下载',
+    updateDetails: '详情',
+    copyUpdateCmd: '复制更新命令',
+    copiedUpdateCmd: '已复制命令',
+    reloadExtension: '重载扩展',
+    installDir: '本地扩展目录',
+    installDirDesc:
+      '用于生成终端一键更新命令（macOS / Linux）；留空则默认使用 ~/.vesper/extension。',
     upToDate: (v: string) => `当前已是最新版本（v${v}）`,
     checkUpdateFailed: (err: string) => `检查更新失败：${err}`,
     about: '关于',
