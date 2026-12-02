@@ -436,7 +436,6 @@ export function showPreview(
   footer.appendChild(actionBar);
   dialog.appendChild(footer);
 
-  cancelBtn.autofocus = true;
   confirmBtn.addEventListener('click', (event) => {
     if (!event.isTrusted) return;
     closePreview();
@@ -462,6 +461,9 @@ export function showPreview(
   activePreview = dialog;
   try {
     dialog.showModal();
+    // 跨源 iframe（如嵌入式编辑器）下 HTML autofocus 会被 Chromium 拦截并记入扩展报错，
+    // 改为在 showModal() 后显式聚焦取消按钮，既保持默认焦点行为又避免触发跨源 autofocus 拦截。
+    cancelBtn.focus({ preventScroll: true });
   } catch (error) {
     closePreview();
     throw error;
