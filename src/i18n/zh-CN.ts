@@ -26,6 +26,73 @@ export const zhCN = {
       name: '中国身份证号（严格校验）',
       description: '校验 18 位号码的地区前缀、出生日期和校验位（末位支持 X 或 x）',
     },
+    home_username: {
+      name: '主目录用户名',
+      description:
+        '识别 /Users/xxx/、/home/xxx/ 与 C:\\Users\\xxx\\ 路径中的用户名（仅替换用户名段）',
+    },
+    mac_address: {
+      name: 'MAC 地址',
+      description: '识别冒号或连字符分隔的 6 组十六进制 MAC 地址（排除全零与广播地址）',
+    },
+    cloud_bucket: {
+      name: '云存储桶',
+      description: '识别 s3://、gs://、oss://、cos:// 及 S3 / OSS / COS / GCS 域名中的存储桶名',
+    },
+    public_ipv4: {
+      name: '公网 IPv4 地址',
+      description: '仅识别公网 IPv4 地址，自动排除内网、回环、链路本地及保留网段',
+    },
+    ipv6: {
+      name: 'IPv6 地址',
+      description: '识别完整或压缩格式的 IPv6 地址（自动排除 :: 与 ::1 回环）',
+    },
+    iban: {
+      name: 'IBAN 国际银行账号',
+      description: '识别 15–34 位国际银行账号并通过 ISO 13616 MOD-97 校验',
+    },
+    us_ssn: {
+      name: '美国社会安全号（SSN）',
+      description: '识别 XXX-XX-XXXX 及带 SSN 标签的无横线/空格格式并校验有效区段',
+    },
+    user_host: {
+      name: '用户名和主机名',
+      description:
+        '识别终端提示符与 SSH 目标中的 user@host，分别替换用户名与主机名（自动排除公网邮箱）',
+    },
+    cloud_dev_token: {
+      name: '多平台开发与云密钥',
+      description:
+        '识别 Stripe、HuggingFace、Groq、xAI、npm、PyPI、Cloudflare、SendGrid、DigitalOcean、火山方舟等密钥',
+    },
+    cookie_auth: {
+      name: 'Cookie 与认证头',
+      description: '识别 Cookie、Set-Cookie、X-Auth-Key 及非 Bearer Authorization 请求头的值',
+    },
+    cjk_secret: {
+      name: '中文语境密码与密钥',
+      description: '识别“密码/口令/密钥/令牌：xxx”中的值（仅替换值段，自动过滤占位词）',
+    },
+    passport: {
+      name: '护照号',
+      description: '在“护照/Passport”语境下识别护照号码（仅替换号码段）',
+    },
+    birthday: {
+      name: '生日',
+      description: '在“生日/出生日期/DOB”语境下识别合法日期（仅替换日期段）',
+    },
+    device_serial: {
+      name: '设备序列号',
+      description: '在“序列号/S/N/Serial”语境下识别字母数字混合序列号（仅替换序列号段）',
+    },
+    crypto_key: {
+      name: '加密货币与钱包私钥',
+      description: '识别 Bitcoin WIF/BIP32、NEAR、Sui、Aptos、Nostr、Age、Zcash 及语境以太坊私钥',
+    },
+    seed_phrase: {
+      name: '钱包助记词',
+      description: '在“助记词/seed phrase/mnemonic”语境下识别 12 或 24 词助记词短语',
+    },
   },
 
   common: {
@@ -80,6 +147,7 @@ export const zhCN = {
     addKeyword: '+ 关键词',
     addRegex: '+ 正则',
     addBuiltin: '+ 内置检测器',
+    addQuickWord: '+ 快速脱敏词',
     addRuleTitle: '添加规则',
     editRuleTitle: '编辑规则',
     closeModal: '关闭',
@@ -105,6 +173,10 @@ export const zhCN = {
     ruleTypeKeyword: '关键词',
     ruleTypeRegex: '正则',
     ruleTypeBuiltin: '内置',
+    ruleTypeQuickWord: '快速脱敏词',
+    quickWordPlaceholder: '输入脱敏词（如人名、代号、公司名、主机名）',
+    quickWordHint:
+      '将自动以该词命名，并在当前会话内替换为稳定随机令牌（{{VSP_TERM_…}}），支持工作台按范围还原。',
     ruleNamePlaceholder: '请输入规则名称（必填）',
     keywordPlaceholder: '精确关键词原文',
     regexPlaceholder: '正则表达式',
@@ -211,10 +283,17 @@ export const zhCN = {
       '脱敏时每个占位符（如 [EMAIL_1]）与原始文本的对应关系，默认只在当前浏览器会话内保留最近一批。开启后，最近 20 批对照会写入本机存储，方便跨会话还原原文。',
     persistMappingsRisk:
       '开启后，最近 20 批脱敏的「占位符 ↔ 原文」对照会写入本机存储，关闭浏览器后仍会保留。确认开启？',
+    clearMappingCache: '清理映射缓存',
+    clearedMappingCache: '已清理映射缓存',
     importInvalid: '文件校验失败：',
     autoCheckUpdate: '自动检查版本更新',
     autoCheckUpdateDesc:
       '定期（每 12 小时）通过公开的 GitHub Releases 接口检查是否有新正式版发布，不携带 Cookie 与任何本地文本或规则数据。',
+    showPasteTextPreview: '粘贴预览显示全文对照',
+    showPasteTextPreviewDesc:
+      '开启后，网页粘贴预览弹窗会增加可折叠的「脱敏结果 / 原文」对照框（长文本默认收起，仅在扩展隔离视图中展示）。',
+    basicSettings: '基础设置',
+    advancedFeatures: '高级功能',
     checkUpdate: '检查更新',
     checkingUpdate: '检查中…',
     updateAvailableBadge: '有可用新版本',
@@ -294,6 +373,13 @@ export const zhCN = {
     previewTitle: '粘贴预览',
     previewList: '脱敏预览列表',
     previewHint: (n: number) => `检测到 ${n} 处敏感信息`,
+    previewTextLabel: '粘贴内容预览',
+    previewTabRedacted: '脱敏结果',
+    previewTabOriginal: '原文',
+    previewExpand: '展开',
+    previewCollapse: '收起',
+    previewCharsSummary: (n: number) => `共 ${n} 字`,
+    previewTruncated: (kb: number) => `… 仅预览前 ${kb} KB，实际粘贴仍为完整文本`,
     btnDesensitizedPaste: '脱敏粘贴',
     btnPasteOriginal: '粘贴原文',
     pasteOriginalConfirm: '确认粘贴未脱敏的原文？',

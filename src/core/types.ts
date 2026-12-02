@@ -33,6 +33,8 @@ export interface Rule {
   maskKeep?: { head: number; tail: number };
   /** 扩展（文档 4.1 邮箱场景）：mask 模式下对邮箱保留域名，默认关 */
   maskKeepDomain?: boolean;
+  /** 简单模式：快速脱敏词（自动命名为词本身并默认采用稳定令牌） */
+  quickWord?: boolean;
 }
 
 export interface Hit {
@@ -89,12 +91,26 @@ export type BuiltinDetectorId =
   | 'email'
   | 'phone_cn'
   | 'ipv4'
+  | 'public_ipv4'
+  | 'ipv6'
+  | 'mac_address'
+  | 'home_username'
+  | 'user_host'
+  | 'cloud_bucket'
+  | 'iban'
+  | 'us_ssn'
+  | 'passport'
+  | 'birthday'
+  | 'device_serial'
   | 'openai_key'
   | 'aws_ak'
   | 'github_token'
   | 'google_key'
   | 'slack_token'
   | 'gitlab_token'
+  | 'cloud_dev_token'
+  | 'crypto_key'
+  | 'seed_phrase'
   | 'jwt'
   | 'private_key'
   | 'id_card_cn'
@@ -102,6 +118,8 @@ export type BuiltinDetectorId =
   | 'bank_card_luhn'
   | 'db_conn'
   | 'bearer'
+  | 'cookie_auth'
+  | 'cjk_secret'
   | 'generic_secret';
 
 export interface DetectorPattern {

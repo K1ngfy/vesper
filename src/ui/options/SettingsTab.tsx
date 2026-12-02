@@ -14,8 +14,10 @@ import {
 import { sendMessage } from '../../messages';
 import {
   clearAll,
+  clearMappingCache,
   ensureSeeded,
   exportAll,
+  getMappingCacheBytes,
   getSettings,
   getUpdateState,
   importAll,
@@ -34,16 +36,20 @@ export default function SettingsTab() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [clearedCache, setClearedCache] = useState(false);
+  const [cacheBytes, setCacheBytes] = useState(0);
   const [notice, setNotice] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const copiedTimerRef = useRef<number | undefined>(undefined);
+  const clearCacheTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     void ensureSeeded()
-      .then(() => Promise.all([getSettings(), getUpdateState()]))
-      .then(([s, u]) => {
+      .then(() => Promise.all([getSettings(), getUpdateState(), getMappingCacheBytes()]))
+      .then(([s, u, bytes]) => {
         if (s) setSettings(s);
         setUpdateState(u);
+        setCacheBytes(bytes);
       });
     const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area === 'local' && UPDATE_STATE_KEY in changes) {
@@ -53,6 +59,7 @@ export default function SettingsTab() {
     chrome.storage.onChanged.addListener(onChange);
     return () => {
       window.clearTimeout(copiedTimerRef.current);
+      window.clearTimeout(clearCacheTimerRef.current);
       chrome.storage.onChanged.removeListener(onChange);
     };
   }, []);
@@ -125,7 +132,24 @@ export default function SettingsTab() {
 
   async function onTogglePersistMappings(checked: boolean) {
     if (checked && !window.confirm(t.options.persistMappingsRisk)) return;
-    await update({ persistMappings: checked });
+    await update({
+      persistMappings: checked,
+      ...(checked ? { persistMappingsUsed: true } : {}),
+    });
+    setCacheBytes(await getMappingCacheBytes());
+  }
+
+  async function onClearMappingCache() {
+    await clearMappingCache();
+    setCacheBytes(0);
+    setClearedCache(true);
+    window.clearTimeout(clearCacheTimerRef.current);
+    clearCacheTimerRef.current = window.setTimeout(() => setClearedCache(false), 2000);
+  }
+
+  function formatCacheSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    return `${(bytes / 1024).toFixed(1)} KB`;
   }
 
   async function onCheckUpdate() {
@@ -152,56 +176,97 @@ export default function SettingsTab() {
   const hasUpdate = hasAvailableUpdate(version, updateState);
 
   return (
-    <div className="max-w-xl space-y-6">
-      <section className="space-y-3">
-        <label className="flex items-center justify-between rounded-lg border border-[var(--vesper-border)] bg-[#ffffff] px-4 py-3 text-sm">
-          {t.popup.globalSwitch}
-          <Toggle
-            checked={settings?.globalEnabled ?? true}
-            onChange={(v) => void update({ globalEnabled: v })}
-          />
-        </label>
+    <div className="max-w-2xl space-y-5">
+      {/* 分组一：基础设置 */}
+      <section className="space-y-2">
+        <div className="px-1 text-xs font-medium text-[var(--vesper-text-dim)]">
+          {t.options.basicSettings}
+        </div>
+        <div className="divide-y divide-[var(--vesper-border)] rounded-lg border border-[var(--vesper-border)] bg-white text-sm">
+          <label className="flex items-center justify-between px-4 py-3">
+            <span className="font-medium">{t.popup.globalSwitch}</span>
+            <Toggle
+              checked={settings?.globalEnabled ?? true}
+              onChange={(v) => void update({ globalEnabled: v })}
+            />
+          </label>
 
-        <label className="flex items-start justify-between gap-4 rounded-lg border border-[var(--vesper-border)] bg-white px-4 py-3 text-sm">
-          <span>
-            <span className="font-medium">{t.options.persistMappings}</span>
-            <span className="mt-1 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-              {t.options.persistMappingsDesc}
+          <label className="flex items-start justify-between gap-4 px-4 py-3">
+            <span>
+              <span className="font-medium">{t.options.autoCheckUpdate}</span>
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
+                {t.options.autoCheckUpdateDesc}
+              </span>
             </span>
-          </span>
-          <Toggle
-            checked={settings?.persistMappings ?? false}
-            onChange={(v) => void onTogglePersistMappings(v)}
-          />
-        </label>
+            <Toggle
+              checked={settings?.autoCheckUpdate ?? true}
+              onChange={(v) => void update({ autoCheckUpdate: v })}
+            />
+          </label>
 
-        <label className="flex items-start justify-between gap-4 rounded-lg border border-[var(--vesper-border)] bg-white px-4 py-3 text-sm">
-          <span>
-            <span className="font-medium">{t.options.autoCheckUpdate}</span>
-            <span className="mt-1 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-              {t.options.autoCheckUpdateDesc}
+          <label className="block px-4 py-3">
+            <span className="font-medium">{t.options.installDir}</span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
+              {t.options.installDirDesc}
             </span>
-          </span>
-          <Toggle
-            checked={settings?.autoCheckUpdate ?? true}
-            onChange={(v) => void update({ autoCheckUpdate: v })}
-          />
-        </label>
+            <input
+              type="text"
+              data-testid="settings-install-dir"
+              value={settings?.installDir ?? ''}
+              placeholder={DEFAULT_INSTALL_DIR}
+              onChange={(e) => void update({ installDir: e.target.value })}
+              className="mt-2 w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs text-[var(--vesper-text)] focus:border-black focus:outline-none"
+            />
+          </label>
+        </div>
+      </section>
 
-        <label className="block rounded-lg border border-[var(--vesper-border)] bg-white px-4 py-3 text-sm">
-          <span className="font-medium">{t.options.installDir}</span>
-          <span className="mt-1 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-            {t.options.installDirDesc}
-          </span>
-          <input
-            type="text"
-            data-testid="settings-install-dir"
-            value={settings?.installDir ?? ''}
-            placeholder={DEFAULT_INSTALL_DIR}
-            onChange={(e) => void update({ installDir: e.target.value })}
-            className="mt-2 w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs text-[var(--vesper-text)] focus:border-black focus:outline-none"
-          />
-        </label>
+      {/* 分组二：高级功能 */}
+      <section className="space-y-2">
+        <div className="px-1 text-xs font-medium text-[var(--vesper-text-dim)]">
+          {t.options.advancedFeatures}
+        </div>
+        <div className="divide-y divide-[var(--vesper-border)] rounded-lg border border-[var(--vesper-border)] bg-white text-sm">
+          <div className="flex items-stretch justify-between gap-4 px-4 py-3">
+            <label className="min-w-0 flex-1 cursor-pointer">
+              <span className="font-medium">{t.options.persistMappings}</span>
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
+                {t.options.persistMappingsDesc}
+              </span>
+            </label>
+            <div className="flex shrink-0 flex-col items-end justify-between gap-2">
+              <Toggle
+                checked={settings?.persistMappings ?? false}
+                onChange={(v) => void onTogglePersistMappings(v)}
+              />
+              {Boolean(settings?.persistMappingsUsed) && !(settings?.persistMappings ?? false) && (
+                <button
+                  type="button"
+                  data-testid="clear-mapping-cache"
+                  onClick={() => void onClearMappingCache()}
+                  className="whitespace-nowrap text-[10px] font-normal text-red-500/75 transition-colors hover:text-red-600 hover:underline"
+                >
+                  {clearedCache
+                    ? t.options.clearedMappingCache
+                    : `${t.options.clearMappingCache} (${formatCacheSize(cacheBytes)})`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <label className="flex items-start justify-between gap-4 px-4 py-3">
+            <span>
+              <span className="font-medium">{t.options.showPasteTextPreview}</span>
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
+                {t.options.showPasteTextPreviewDesc}
+              </span>
+            </span>
+            <Toggle
+              checked={settings?.showPasteTextPreview ?? false}
+              onChange={(v) => void update({ showPasteTextPreview: v })}
+            />
+          </label>
+        </div>
       </section>
 
       <section className="flex gap-3">

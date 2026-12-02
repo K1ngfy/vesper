@@ -542,6 +542,7 @@ async function getSiteState(
         mode: settings?.globalMode ?? 'preview',
       },
       scheme,
+      showPasteTextPreview: Boolean(settings?.showPasteTextPreview),
     } satisfies SiteStateResponse;
   }
 
@@ -579,7 +580,12 @@ async function getSiteState(
       })
       .catch(() => {});
   }
-  return { status: 'enabled', site, scheme } satisfies SiteStateResponse;
+  return {
+    status: 'enabled',
+    site,
+    scheme,
+    showPasteTextPreview: Boolean(settings?.showPasteTextPreview),
+  } satisfies SiteStateResponse;
 }
 
 /**

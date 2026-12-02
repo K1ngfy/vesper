@@ -11,24 +11,44 @@ import type { Rule, RuleType } from '../../core/types';
 import { t } from '../../i18n';
 import RuleForm from './RuleForm';
 
+export type ModalRuleKind = RuleType | 'quickWord';
+
 interface Props {
-  initialType?: RuleType;
+  initialType?: ModalRuleKind;
   initialRule?: Rule;
   onConfirm: (rule: Rule) => void;
   onCancel: () => void;
 }
 
-function makeDraft(type: RuleType): Rule {
+function ruleKind(rule: Rule): ModalRuleKind {
+  return rule.quickWord ? 'quickWord' : rule.type;
+}
+
+function makeDraft(kind: ModalRuleKind): Rule {
+  if (kind === 'quickWord') {
+    return {
+      id: genId(),
+      type: 'keyword',
+      quickWord: true,
+      enabled: true,
+      name: '',
+      pattern: '',
+      replacement: '',
+      mode: 'stable',
+      caseSensitive: false,
+      wholeWord: false,
+    };
+  }
   const base: Rule = {
     id: genId(),
-    type,
+    type: kind,
     enabled: true,
     name: '',
     pattern: '',
     replacement: '',
     mode: 'fixed',
   };
-  if (type === 'builtin') {
+  if (kind === 'builtin') {
     const det = DETECTORS.email;
     return {
       ...base,
@@ -38,7 +58,7 @@ function makeDraft(type: RuleType): Rule {
       mode: 'numbered',
     };
   }
-  if (type === 'regex') return { ...base, regexFlags: 'g' };
+  if (kind === 'regex') return { ...base, regexFlags: 'g' };
   return base;
 }
 
@@ -71,10 +91,11 @@ function validate(rule: Rule): string | null {
   return null;
 }
 
-const TYPE_OPTIONS: { value: RuleType; label: string }[] = [
+const TYPE_OPTIONS: { value: ModalRuleKind; label: string }[] = [
   { value: 'keyword', label: t.options.ruleTypeKeyword },
   { value: 'regex', label: t.options.ruleTypeRegex },
   { value: 'builtin', label: t.options.ruleTypeBuiltin },
+  { value: 'quickWord', label: t.options.ruleTypeQuickWord },
 ];
 
 export default function AddRuleModal({ initialType, initialRule, onConfirm, onCancel }: Props) {
@@ -99,15 +120,29 @@ export default function AddRuleModal({ initialType, initialRule, onConfirm, onCa
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isDirty, onCancel]);
 
-  function switchType(type: RuleType) {
-    if (draft.type === type) return;
+  function switchType(kind: ModalRuleKind) {
+    if (ruleKind(draft) === kind) return;
     setDraft((prev) => {
-      const next = makeDraft(type);
+      const next = makeDraft(kind);
+      if (kind === 'quickWord') {
+        const keyword = prev.type === 'keyword' ? prev.pattern : '';
+        return {
+          ...next,
+          id: prev.id,
+          enabled: prev.enabled,
+          pattern: keyword,
+          name: keyword.trim(),
+          caseSensitive: prev.caseSensitive ?? false,
+          wholeWord: prev.wholeWord ?? false,
+        };
+      }
       // 保留原 ID、启停状态与用户自定义名称
       const prevDefaultName =
         prev.type === 'builtin'
           ? DETECTORS[prev.pattern as keyof typeof DETECTORS]?.name
-          : undefined;
+          : prev.quickWord
+            ? prev.pattern.trim()
+            : undefined;
       const keepName = prev.name && prev.name !== prevDefaultName ? prev.name : next.name;
       return { ...next, id: prev.id, enabled: prev.enabled, name: keepName };
     });
@@ -135,7 +170,7 @@ export default function AddRuleModal({ initialType, initialRule, onConfirm, onCa
                 key={value}
                 type="button"
                 className={`rounded-md px-3 py-1 transition-colors ${
-                  draft.type === value
+                  ruleKind(draft) === value
                     ? 'bg-[var(--vesper-accent)] font-medium text-white'
                     : 'border border-[var(--vesper-border)] text-[var(--vesper-text-dim)] hover:border-black hover:text-[var(--vesper-text)]'
                 }`}

@@ -15,11 +15,13 @@ import type { Detector, BuiltinDetectorId } from './types';
 const detectorText = zhCN.detectors;
 
 function passesLuhn(value: string): boolean {
-  if (/^(\d)\1+$/.test(value)) return false;
+  const digits = value.replace(/[ -]/g, '');
+  if (digits.length < 16 || digits.length > 19) return false;
+  if (/^(\d)\1+$/.test(digits)) return false;
   let sum = 0;
-  for (let i = value.length - 1; i >= 0; i -= 1) {
-    const digit = Number(value[i]);
-    const weighted = (value.length - i) % 2 === 0 ? digit * 2 : digit;
+  for (let i = digits.length - 1; i >= 0; i -= 1) {
+    const digit = Number(digits[i]);
+    const weighted = (digits.length - i) % 2 === 0 ? digit * 2 : digit;
     sum += weighted > 9 ? weighted - 9 : weighted;
   }
   return sum % 10 === 0;
@@ -44,6 +46,178 @@ function isValidChineseId(value: string): boolean {
   }
   const sum = ID_WEIGHTS.reduce((total, weight, i) => total + Number(value[i]) * weight, 0);
   return ID_CHECK_DIGITS[sum % 11] === value[17]?.toUpperCase();
+}
+
+const IGNORED_HOME_USERS = new Set([
+  'shared',
+  'public',
+  'default',
+  'all users',
+  'guest',
+  'root',
+  'nobody',
+]);
+
+function isHomeUsername(value: string): boolean {
+  if (value.length < 2 || value.length > 64) return false;
+  if (IGNORED_HOME_USERS.has(value.toLowerCase())) return false;
+  return !value.startsWith('.') && !value.endsWith('.');
+}
+
+function isValidMacAddress(value: string): boolean {
+  const hasColon = value.includes(':');
+  const hasDash = value.includes('-');
+  if (hasColon && hasDash) return false;
+  const norm = value.toLowerCase().replace(/-/g, ':');
+  return norm !== '00:00:00:00:00:00' && norm !== 'ff:ff:ff:ff:ff:ff';
+}
+
+function isValidCloudBucket(value: string): boolean {
+  return (
+    value.length >= 3 &&
+    value.length <= 63 &&
+    /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(value) &&
+    !/^\d+(?:\.\d+){3}$/.test(value)
+  );
+}
+
+function isPublicIpv4(value: string): boolean {
+  const parts = value.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b, c] = parts as [number, number, number, number];
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a === 198 && b === 51 && c === 100) return false;
+  if (a === 203 && b === 0 && c === 113) return false;
+  return true;
+}
+
+function isValidIpv6(value: string): boolean {
+  const lower = value.toLowerCase();
+  if (lower === '::' || lower === '::1') return false;
+  const doubleColons = lower.split('::');
+  if (doubleColons.length > 2) return false;
+  const groups =
+    doubleColons.length === 2
+      ? [
+          ...(doubleColons[0] ? doubleColons[0].split(':') : []),
+          ...(doubleColons[1] ? doubleColons[1].split(':') : []),
+        ]
+      : lower.split(':');
+  if (doubleColons.length === 2) {
+    if (groups.length === 0 || groups.length > 7) return false;
+  } else if (groups.length !== 8) {
+    return false;
+  }
+  return groups.every((g) => /^[0-9a-f]{1,4}$/.test(g));
+}
+
+function isValidIban(value: string): boolean {
+  const compact = value.replace(/\s+/g, '').toUpperCase();
+  if (compact.length < 15 || compact.length > 34) return false;
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(compact)) return false;
+  const rearranged = compact.slice(4) + compact.slice(0, 4);
+  let remainder = 0;
+  for (const ch of rearranged) {
+    const code = ch.charCodeAt(0);
+    if (code >= 48 && code <= 57) {
+      remainder = (remainder * 10 + (code - 48)) % 97;
+    } else {
+      const val = code - 55; // A=10 .. Z=35
+      remainder = (remainder * 100 + val) % 97;
+    }
+  }
+  return remainder === 1;
+}
+
+function isValidUsSsn(value: string): boolean {
+  const digits = value.replace(/[\s-]/g, '');
+  if (!/^\d{9}$/.test(digits)) return false;
+  const area = Number(digits.slice(0, 3));
+  const group = Number(digits.slice(3, 5));
+  const serial = Number(digits.slice(5, 9));
+  return area > 0 && area !== 666 && area < 900 && group > 0 && serial > 0;
+}
+
+const IGNORED_PLACEHOLDER_SECRETS = new Set([
+  'null',
+  'none',
+  'true',
+  'false',
+  'undefined',
+  'placeholder',
+  'changeme',
+  'your_api_key',
+  'your_password',
+  'your_secret',
+  'your_token',
+  'example',
+  'sample',
+  'test',
+  'password',
+  'secret',
+  'token',
+]);
+
+function isRealSecretValue(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 4) return false;
+  if (/^\*{3,}$|^x{3,}$|^\.{3,}$/i.test(trimmed)) return false;
+  if (/^<[^>]+>$|^\$\{[^}]+\}$|^\{\{[^}]+\}\}$/.test(trimmed)) return false;
+  return !IGNORED_PLACEHOLDER_SECRETS.has(trimmed.toLowerCase());
+}
+
+function isValidPassport(value: string): boolean {
+  const v = value.trim().toUpperCase();
+  if (v.length < 6 || v.length > 10) return false;
+  const digits = (v.match(/\d/g) ?? []).length;
+  return digits >= 4 && /^[A-Z0-9]+$/.test(v);
+}
+
+function isValidBirthday(value: string): boolean {
+  const m =
+    /^(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})日?$/.exec(value.trim()) ??
+    /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value.trim());
+  if (!m) return false;
+  const isMdy = value.includes('/') && m[3]!.length === 4;
+  const year = Number(isMdy ? m[3] : m[1]);
+  const month = Number(isMdy ? m[1] : m[2]);
+  const day = Number(isMdy ? m[2] : m[3]);
+  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day &&
+    dt.getTime() <= Date.now()
+  );
+}
+
+function isValidDeviceSerial(value: string): boolean {
+  const v = value.trim();
+  if (v.length < 8 || v.length > 24) return false;
+  return /[A-Za-z]/.test(v) && /\d/.test(v) && /^[A-Za-z0-9-]+$/.test(v);
+}
+
+function isValidSeedPhrase(value: string): boolean {
+  const words = value.trim().split(/\s+/);
+  return (words.length === 12 || words.length === 24) && words.every((w) => /^[a-z]{3,8}$/.test(w));
+}
+
+function isValidUserHost(value: string): boolean {
+  const parts = value.split('@');
+  if (parts.length !== 2) return false;
+  const [user, host] = parts as [string, string];
+  if (user.length < 2 || host.length < 2) return false;
+  if (/^\d+$/.test(user)) return false;
+  return true;
 }
 
 export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
@@ -86,12 +260,284 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
     defaultReplacement: '[IP_n]',
   },
 
+  public_ipv4: {
+    id: 'public_ipv4',
+    ...detectorText.public_ipv4,
+    patterns: [
+      {
+        source:
+          '(?<![\\d.])(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}(?![\\d.])',
+        flags: 'g',
+      },
+    ],
+    validator: isPublicIpv4,
+    defaultReplacement: '[PUBLIC_IP_n]',
+    stableKind: 'PUBLIC_IP',
+  },
+
+  ipv6: {
+    id: 'ipv6',
+    ...detectorText.ipv6,
+    patterns: [
+      {
+        source: '(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Fa-f:])',
+        flags: 'g',
+      },
+    ],
+    validator: isValidIpv6,
+    defaultReplacement: '[IPV6_n]',
+    stableKind: 'IPV6',
+  },
+
+  mac_address: {
+    id: 'mac_address',
+    ...detectorText.mac_address,
+    patterns: [
+      {
+        source: '(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])',
+        flags: 'g',
+      },
+    ],
+    validator: isValidMacAddress,
+    defaultReplacement: '[MAC_n]',
+    stableKind: 'MAC',
+  },
+
+  home_username: {
+    id: 'home_username',
+    ...detectorText.home_username,
+    patterns: [
+      {
+        source:
+          '((?:^|[\\s"\'=(,:])/(?:Users|home)/)([^/\\\\\\s"\')\\],;:$#%>❯\\uE000-\\uE019]+)(?=/|$|[\\s"\')\\],;:$#%>❯])',
+        flags: 'g',
+        group: 2,
+      },
+      {
+        source:
+          '((?<![A-Za-z0-9_])[A-Za-z]:[/\\\\]Users[/\\\\])([^/\\\\\\s"\')\\],;:$#%>❯\\uE000-\\uE019]+)(?=[/\\\\]|$|[\\s"\')\\],;:$#%>❯])',
+        flags: 'g',
+        group: 2,
+      },
+    ],
+    validator: isHomeUsername,
+    defaultReplacement: '[USER_n]',
+    stableKind: 'HOME_USER',
+  },
+
+  cloud_bucket: {
+    id: 'cloud_bucket',
+    ...detectorText.cloud_bucket,
+    patterns: [
+      {
+        source:
+          '(\\b(?:s3|gs|oss|cos)://)([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])(?=/|$|[\\s"\')\\],;:])',
+        flags: 'g',
+        group: 2,
+      },
+      {
+        source:
+          '(https?://)([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])(?=\\.(?:s3(?:[.-][a-z0-9-]+)?\\.amazonaws\\.com|oss-[a-z0-9-]+\\.aliyuncs\\.com|cos\\.[a-z0-9-]+\\.myqcloud\\.com)\\b)',
+        flags: 'g',
+        group: 2,
+      },
+      {
+        source:
+          '(https?://storage\\.googleapis\\.com/)([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])(?=/|$|[\\s"\')\\],;:])',
+        flags: 'g',
+        group: 2,
+      },
+    ],
+    validator: isValidCloudBucket,
+    defaultReplacement: '[BUCKET_n]',
+    stableKind: 'BUCKET',
+  },
+
+  iban: {
+    id: 'iban',
+    ...detectorText.iban,
+    patterns: [
+      {
+        source:
+          '(?<![A-Za-z0-9])[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?(?![A-Za-z0-9])',
+        flags: 'g',
+      },
+    ],
+    validator: isValidIban,
+    defaultReplacement: '[IBAN_n]',
+    stableKind: 'IBAN',
+  },
+
+  us_ssn: {
+    id: 'us_ssn',
+    ...detectorText.us_ssn,
+    patterns: [
+      { source: '(?<![\\d-])\\d{3}-\\d{2}-\\d{4}(?![\\d-])', flags: 'g' },
+      {
+        source:
+          '((?:\\bssn|\\bsocial\\s+security(?:\\s+(?:number|no\\.?|#))?)\\s*[:=]?\\s*(?:is\\s+)?["\']?)(\\d{9}|\\d{3} \\d{2} \\d{4})(?![\\d])',
+        flags: 'gi',
+        group: 2,
+      },
+    ],
+    validator: isValidUsSsn,
+    defaultReplacement: '[SSN_n]',
+    stableKind: 'SSN',
+  },
+
+  user_host: {
+    id: 'user_host',
+    ...detectorText.user_host,
+    patterns: [
+      {
+        source:
+          '(?<![A-Za-z0-9._%+-])([A-Za-z_][A-Za-z0-9._-]{1,31}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.(?:local|lan|internal|home|corp|localdomain))?)(?=[:/$#%>❯~]|\\s+[~/$#%>❯])',
+        flags: 'g',
+      },
+      {
+        source:
+          '(\\b(?:ssh|scp|rsync|sftp)\\s+(?:-[^\\s]+\\s+)*)([A-Za-z_][A-Za-z0-9._-]{1,31}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,61}[A-Za-z0-9])?)(?=\\s|$)',
+        flags: 'g',
+        group: 2,
+      },
+    ],
+    validator: isValidUserHost,
+    defaultReplacement: '[USER_HOST_n]',
+    stableKind: 'USER_HOST',
+  },
+
+  passport: {
+    id: 'passport',
+    ...detectorText.passport,
+    patterns: [
+      {
+        source:
+          '((?:护照号?码?|passport(?:\\s*(?:no\\.?|number|#))?)\\s*[:：=]?\\s*["\']?)([A-Z]{1,2}\\d{7,8}|[A-Z0-9]{6,9})(?![A-Za-z0-9])',
+        flags: 'gi',
+        group: 2,
+      },
+    ],
+    validator: isValidPassport,
+    defaultReplacement: '[PASSPORT_n]',
+    stableKind: 'PASSPORT',
+  },
+
+  birthday: {
+    id: 'birthday',
+    ...detectorText.birthday,
+    patterns: [
+      {
+        source:
+          '((?:生日|出生日期|出生于|\\bdob\\b|\\bbirthday\\b|\\bdate\\s+of\\s+birth\\b)\\s*[:：=]?\\s*["\']?)(\\d{4}[-/年.]\\d{1,2}[-/月.]\\d{1,2}日?|\\d{1,2}/\\d{1,2}/\\d{4})(?![\\d-])',
+        flags: 'gi',
+        group: 2,
+      },
+    ],
+    validator: isValidBirthday,
+    defaultReplacement: '[BIRTHDAY_n]',
+    stableKind: 'BIRTHDAY',
+  },
+
+  device_serial: {
+    id: 'device_serial',
+    ...detectorText.device_serial,
+    patterns: [
+      {
+        source:
+          '((?:序列号|设备号|\\bS/N\\b|\\bSN\\b|\\bserial(?:\\s*(?:no\\.?|number|#))?\\b)\\s*[:：=]?\\s*["\']?)([A-Z0-9][A-Z0-9-]{7,23})(?![A-Za-z0-9-])',
+        flags: 'gi',
+        group: 2,
+      },
+    ],
+    validator: isValidDeviceSerial,
+    defaultReplacement: '[SERIAL_n]',
+    stableKind: 'SERIAL',
+  },
+
   openai_key: {
     id: 'openai_key',
     name: 'OpenAI 风格 Key',
-    description: 'sk-... / sk-proj-... 形式的 API Key',
-    patterns: [{ source: '\\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}\\b', flags: 'g' }],
+    description: 'sk-... / sk-proj-... / sk-ant-... / sk-or-... 形式的 API Key',
+    patterns: [
+      {
+        source: '\\bsk-(?:ant-|proj-|or-|svcacct-|admin-)?[A-Za-z0-9_-]{8,}\\b',
+        flags: 'g',
+      },
+    ],
     defaultReplacement: '[API_KEY_n]',
+  },
+
+  cloud_dev_token: {
+    id: 'cloud_dev_token',
+    ...detectorText.cloud_dev_token,
+    patterns: [
+      {
+        source:
+          '(?<![\\w-])(?:' +
+          '(?:sk|rk)_live_[0-9A-Za-z]{20,}|' +
+          'hf_[A-Za-z0-9]{30,}|' +
+          'gsk_[A-Za-z0-9]{40,}|' +
+          'xai-[A-Za-z0-9]{40,}|' +
+          'npm_[A-Za-z0-9]{36}|' +
+          'pypi-[A-Za-z0-9_-]{50,}|' +
+          'dop_v1_[a-f0-9]{64}|' +
+          'SG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}|' +
+          'cf(?:ut|at|k|oat)_[A-Za-z0-9_-]{40,}|' +
+          'ark-[A-Za-z0-9][A-Za-z0-9_-]{15,}|' +
+          '[a-z]{2,4}_sk_[A-Za-z0-9_-]{20,}|' +
+          'v1\\.0-[A-Za-z0-9]{16,}-[A-Za-z0-9]{40,}|' +
+          'eyJhIjoi[A-Za-z0-9+/_-]{40,}={0,2}' +
+          ')(?![\\w-])',
+        flags: 'g',
+      },
+    ],
+    defaultReplacement: '[DEV_TOKEN_n]',
+    stableKind: 'DEV_TOKEN',
+  },
+
+  crypto_key: {
+    id: 'crypto_key',
+    ...detectorText.crypto_key,
+    patterns: [
+      {
+        source:
+          '(?<![A-Za-z0-9])(?:' +
+          '(?:xprv|yprv|zprv|tprv)[1-9A-HJ-NP-Za-km-z]{90,115}|' +
+          'ed25519:[1-9A-HJ-NP-Za-km-z]{43,88}|' +
+          'suiprivkey1[0-9a-z]{50,80}|' +
+          'ed25519-priv-0x[0-9a-fA-F]{64}|' +
+          'nsec1[0-9a-z]{58}|' +
+          'AGE-SECRET-KEY-1[0-9A-Z]{58}|' +
+          'secret-extended-key-[0-9a-z]{50,}|' +
+          '[5KL][1-9A-HJ-NP-Za-km-z]{50,51}' +
+          ')(?![A-Za-z0-9])',
+        flags: 'g',
+      },
+      {
+        source:
+          '((?:private[_\\s-]?key|wallet[_\\s-]?key|eth[_\\s-]?key|私钥)\\s*[:：=]\\s*["\']?)((?:0x)?[0-9a-fA-F]{64})(?![0-9a-fA-F])',
+        flags: 'gi',
+        group: 2,
+      },
+    ],
+    defaultReplacement: '[CRYPTO_KEY_n]',
+    stableKind: 'CRYPTO_KEY',
+  },
+
+  seed_phrase: {
+    id: 'seed_phrase',
+    ...detectorText.seed_phrase,
+    patterns: [
+      {
+        source:
+          '((?:助记词|恢复短语|seed\\s+phrase|mnemonic(?:\\s+phrase)?|recovery\\s+phrase)\\s*[:：=]\\s*["\']?)([a-z]{3,8}(?:\\s+[a-z]{3,8}){11}(?:(?:\\s+[a-z]{3,8}){12})?)(?![a-z])',
+        flags: 'gi',
+        group: 2,
+      },
+    ],
+    validator: isValidSeedPhrase,
+    defaultReplacement: '[SEED_PHRASE_n]',
+    stableKind: 'SEED_PHRASE',
   },
 
   aws_ak: {
@@ -176,7 +622,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
     patterns: [
       {
         source:
-          '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----',
+          '-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----',
         flags: 'g',
       },
     ],
@@ -203,7 +649,13 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
   bank_card_luhn: {
     id: 'bank_card_luhn',
     ...detectorText.bank_card_luhn,
-    patterns: [{ source: '(?<![\\w-])(?<!\\d\\.)[1-9]\\d{15,18}(?![\\w-]|\\.\\d)', flags: 'g' }],
+    patterns: [
+      {
+        source:
+          '(?<![\\w-])(?<!\\d\\.)[1-9]\\d{3}(?:(?: \\d{4}){3}(?: \\d{1,3})?|(?:\\-\\d{4}){3}(?:\\-\\d{1,3})?|\\d{12,15})(?![\\w-]|\\.\\d)',
+        flags: 'g',
+      },
+    ],
     validator: passesLuhn,
     defaultReplacement: '[BANK_CARD_n]',
     stableKind: 'BANK_CARD',
@@ -249,6 +701,42 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
       },
     ],
     defaultReplacement: '[TOKEN_n]',
+  },
+
+  cookie_auth: {
+    id: 'cookie_auth',
+    ...detectorText.cookie_auth,
+    patterns: [
+      {
+        source:
+          '(^\\s*(?:set-cookie|cookie|x-auth-(?:user-service-)?key)\\s*:\\s*)(\\S[^\\r\\n\\uE000-\\uE019]{7,})',
+        flags: 'gim',
+        group: 2,
+      },
+      {
+        source: '(^\\s*authorization\\s*:\\s*(?!bearer\\s))(\\S[^\\r\\n\\uE000-\\uE019]{7,})',
+        flags: 'gim',
+        group: 2,
+      },
+    ],
+    defaultReplacement: '[AUTH_HEADER_n]',
+    stableKind: 'AUTH_HEADER',
+  },
+
+  cjk_secret: {
+    id: 'cjk_secret',
+    ...detectorText.cjk_secret,
+    patterns: [
+      {
+        source:
+          '((?:登录密码|数据库密码|管理员密码|初始密码|密码|口令|密钥|秘钥|访问令牌|令牌)\\s*[:：=]\\s*["\'「『]?)([^\\s"\'」』,;，；。\\uE000-\\uE019]{4,})',
+        flags: 'g',
+        group: 2,
+      },
+    ],
+    validator: isRealSecretValue,
+    defaultReplacement: '[CJK_SECRET_n]',
+    stableKind: 'CJK_SECRET',
   },
 
   generic_secret: {

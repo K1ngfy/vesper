@@ -15,6 +15,8 @@ import { createStableVault, STABLE_VAULT_KEY, type VaultScope } from './stable-v
  * - vesper:meta      { schemaVersion }（数据迁移用）
  */
 import {
+  ALL_ORDERED_BUILTINS,
+  createBuiltinRule,
   createDefaultScheme,
   DEFAULT_EXCLUDE_HOSTS,
   genId,
@@ -38,6 +40,8 @@ export interface Settings {
   dailyCount: { date: string; count: number };
   /** 是否把最近映射保留到本地（默认关，文档 4.7） */
   persistMappings: boolean;
+  /** 是否曾经开启过本地映射保留（用于控制关闭后才显示「清理映射缓存」提示） */
+  persistMappingsUsed?: boolean;
   /** 站点作用范围（文档 4.4）：'list' 名单模式（默认）/ 'global' 全局模式 */
   siteScope: SiteScope;
   /** 全局模式下的拦截模式（文档 4.4）；list 模式下各站点独立配置 mode */
@@ -48,6 +52,8 @@ export interface Settings {
   autoCheckUpdate?: boolean;
   /** 本地解压加载的扩展目录（用于生成一键复制更新命令，默认 ~/.vesper/extension） */
   installDir?: string;
+  /** 是否在网页粘贴预览弹窗中显示可折叠的脱敏结果/原文对照区（默认关） */
+  showPasteTextPreview?: boolean;
 }
 
 export interface MappingRecord {
@@ -86,7 +92,7 @@ async function set(key: string, value: unknown): Promise<void> {
  */
 export const FOLLOW_ACTIVE_SCHEME = '';
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 10;
 
 /** 首次安装播种：默认方案 + 预置站点（未启用）+ 默认设置；含 schema 版本标记 */
 export async function ensureSeeded(): Promise<void> {
@@ -197,6 +203,26 @@ async function doEnsureSeeded(): Promise<void> {
     if (current && !current.globalMode) {
       await set(KEYS.settings, { ...current, globalMode: 'preview' });
     }
+  }
+
+  // v10 迁移：为已有默认方案及含内置规则的方案补全缺失的新增内置检测器（默认停用），
+  // 方便老用户升级后直接一键启用，不干扰既有启停状态，也不污染纯自定义词方案。
+  if ((meta?.schemaVersion ?? 0) < 10) {
+    const allSchemes = await getSchemes();
+    let changed = false;
+    const next = allSchemes.map((scheme) => {
+      if (!scheme.isDefault && !scheme.rules.some((r) => r.type === 'builtin')) return scheme;
+      const existing = new Set(
+        scheme.rules.filter((r) => r.type === 'builtin').map((r) => r.pattern),
+      );
+      const missing = ALL_ORDERED_BUILTINS.filter((id) => !existing.has(id)).map((id) =>
+        createBuiltinRule(id, false),
+      );
+      if (missing.length === 0) return scheme;
+      changed = true;
+      return { ...scheme, rules: [...scheme.rules, ...missing], updatedAt: Date.now() };
+    });
+    if (changed) await saveSchemes(next);
   }
 
   // v2 迁移：预置站点若仍绑定默认方案（v1 种子行为），改为跟随当前方案。
@@ -459,6 +485,36 @@ export async function getLatestMapping(): Promise<MappingRecord | undefined> {
   return last ?? ((await getSettings())?.persistMappings ? (await getMappings())[0] : undefined);
 }
 
+/** 计算当前映射缓存占用字节数（本地历史 + 会话最近映射 + 稳定令牌库） */
+export async function getMappingCacheBytes(): Promise<number> {
+  const [localObj, sessionObj] = await Promise.all([
+    chrome.storage.local.get(MAPPING_HISTORY_KEY).catch(() => ({}) as Record<string, unknown>),
+    chrome.storage.session
+      .get([LAST_MAPPING_KEY, STABLE_VAULT_KEY])
+      .catch(() => ({}) as Record<string, unknown>),
+  ]);
+  const enc = new TextEncoder();
+  let bytes = 0;
+  for (const val of [
+    localObj[MAPPING_HISTORY_KEY],
+    sessionObj[LAST_MAPPING_KEY],
+    sessionObj[STABLE_VAULT_KEY],
+  ]) {
+    if (val !== undefined) bytes += enc.encode(JSON.stringify(val)).byteLength;
+  }
+  return bytes;
+}
+
+/** 仅清理映射缓存（本地持久历史 + 当前会话最近映射 + 稳定令牌库），不影响方案、站点与设置 */
+export async function clearMappingCache(): Promise<void> {
+  await navigator.locks.request(MAPPING_HISTORY_KEY, async () => {
+    await chrome.storage.local.remove(MAPPING_HISTORY_KEY);
+    await navigator.locks.request(STABLE_VAULT_KEY, () =>
+      chrome.storage.session.remove([LAST_MAPPING_KEY, STABLE_VAULT_KEY]).catch(() => {}),
+    );
+  });
+}
+
 export const stableVault = createStableVault({
   async read() {
     const stored = await chrome.storage.session.get(STABLE_VAULT_KEY);
@@ -568,7 +624,7 @@ export function validateImport(data: unknown): string | null {
         !['keyword', 'regex', 'builtin'].includes(r.type) ||
         !['fixed', 'numbered', 'mask', 'stable'].includes(r.mode) ||
         (r.regexFlags !== undefined && typeof r.regexFlags !== 'string') ||
-        [r.caseSensitive, r.wholeWord, r.maskKeepDomain].some(
+        [r.caseSensitive, r.wholeWord, r.maskKeepDomain, r.quickWord].some(
           (v) => v !== undefined && typeof v !== 'boolean',
         ) ||
         (r.maskKeep !== undefined &&

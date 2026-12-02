@@ -42,7 +42,7 @@ export function randomStableToken(kind: string): string {
 }
 
 export function tokenKind(rule: Rule): string {
-  if (rule.type !== 'builtin') return 'VALUE';
+  if (rule.type !== 'builtin') return rule.quickWord ? 'TERM' : 'VALUE';
   return (
     getDetector(rule.pattern)?.stableKind ??
     (rule.pattern

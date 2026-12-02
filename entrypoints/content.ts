@@ -26,6 +26,7 @@ import { t } from '@/src/i18n';
 interface Ctx {
   site: SiteRule;
   scheme: Scheme;
+  showPasteTextPreview: boolean;
 }
 
 /** 当前生效的拦截上下文；配置变化时实时刷新，不在闭包里固化旧方案 */
@@ -127,7 +128,11 @@ async function refreshCtx(attempt = 0): Promise<void> {
     }
     const next =
       state.status === 'enabled' && state.site && state.scheme
-        ? { site: state.site, scheme: state.scheme }
+        ? {
+            site: state.site,
+            scheme: state.scheme,
+            showPasteTextPreview: Boolean(state.showPasteTextPreview),
+          }
         : null;
     if (JSON.stringify(ctx) === JSON.stringify(next)) return;
     ctx = next;
@@ -367,6 +372,7 @@ async function processPaste(
         if (releasePreview === release) releasePreview = undefined;
       };
       showPreview(original, res, {
+        showTextPreview: Boolean(current.showPasteTextPreview),
         onConfirm: (edited) => {
           void applyDesensitized(insertion, edited, original, current.scheme.id, isCurrent, scopeId)
             .catch(() => {

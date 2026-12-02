@@ -699,4 +699,96 @@ describe('stable random tokenization', () => {
       '***@example.com ***@example.com',
     );
   });
+
+  it('quickWord 规则生成 TERM 稳定令牌，且主目录用户名/云存储桶仅替换目标捕获组', () => {
+    const quickRule: Rule = {
+      id: 'qw-1',
+      type: 'keyword',
+      quickWord: true,
+      enabled: true,
+      name: 'AIPO',
+      pattern: 'AIPO',
+      replacement: '',
+      mode: 'stable',
+      caseSensitive: false,
+      wholeWord: false,
+    };
+    const quickRes = testRule('项目 AIPO 与 aipo-prod', quickRule);
+    expect(quickRes.hits).toHaveLength(2);
+    expect(quickRes.hits[0]?.replaced).toMatch(/^\{\{VSP_TERM_[a-f0-9]{32}\}\}$/);
+    expect(quickRes.hits[1]?.replaced).toMatch(/^\{\{VSP_TERM_[a-f0-9]{32}\}\}$/);
+
+    const homeRes = desensitize('/Users/alice.chen/code/app.ts', {
+      ...scheme,
+      rules: [
+        {
+          id: 'home-1',
+          type: 'builtin',
+          enabled: true,
+          name: '主目录用户名',
+          pattern: 'home_username',
+          replacement: '[USER_n]',
+          mode: 'numbered',
+        },
+      ],
+    });
+    expect(homeRes.output).toBe('/Users/[USER_1]/code/app.ts');
+
+    const promptRes = desensitize('dev@ubuntu:/Users/steve.jobs$ cd ~', {
+      ...scheme,
+      rules: [
+        {
+          id: 'home-1',
+          type: 'builtin',
+          enabled: true,
+          name: '主目录用户名',
+          pattern: 'home_username',
+          replacement: '[USER_n]',
+          mode: 'numbered',
+        },
+      ],
+    });
+    expect(promptRes.output).toBe('dev@ubuntu:/Users/[USER_1]$ cd ~');
+
+    const fullPromptRes = desensitize('dev@ubuntu:/Users/steve.jobs$ cd ~', {
+      ...scheme,
+      rules: [
+        {
+          id: 'uh-1',
+          type: 'builtin',
+          enabled: true,
+          name: '用户名和主机名',
+          pattern: 'user_host',
+          replacement: '[USER_HOST_n]',
+          mode: 'numbered',
+        },
+        {
+          id: 'home-1',
+          type: 'builtin',
+          enabled: true,
+          name: '主目录用户名',
+          pattern: 'home_username',
+          replacement: '[USER_n]',
+          mode: 'numbered',
+        },
+      ],
+    });
+    expect(fullPromptRes.output).toBe('[USER_HOST_1]:/Users/[USER_1]$ cd ~');
+
+    const bucketRes = desensitize('s3://acme-prod-logs/2026/a.log', {
+      ...scheme,
+      rules: [
+        {
+          id: 'bucket-1',
+          type: 'builtin',
+          enabled: true,
+          name: '云存储桶',
+          pattern: 'cloud_bucket',
+          replacement: '[BUCKET_n]',
+          mode: 'numbered',
+        },
+      ],
+    });
+    expect(bucketRes.output).toBe('s3://[BUCKET_1]/2026/a.log');
+  });
 });

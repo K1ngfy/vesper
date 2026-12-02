@@ -65,6 +65,7 @@ export interface SiteStateResponse {
   status: SiteStatus;
   site?: SiteRule;
   scheme?: Scheme;
+  showPasteTextPreview?: boolean;
 }
 
 export type MessageResponse<M extends Message> = M['type'] extends keyof VaultResponses
