@@ -172,6 +172,8 @@ const CASES: Record<string, { positive: string[]; negative: string[] }> = {
       '普通文本没有连接串',
       'https://example.com:8080/users/alice@acme.com',
       'password=""',
+      '"user.password": {',
+      '"password": null',
     ],
   },
   bearer: {
@@ -183,8 +185,27 @@ const CASES: Record<string, { positive: string[]; negative: string[] }> = {
     negative: ['Authorization: Basic xyz（非 Bearer）', 'Bearer 后面没有内容\n'],
   },
   generic_secret: {
-    positive: ['api_key=abc123', 'secret: xyz789', '{"api_key": "val,with;chars"}'],
-    negative: ['monkey=abc（key 非独立词）', '今天天气不错', '{"api_key": ""}'],
+    positive: [
+      'api_key=abc123',
+      'secret: xyz789',
+      '{"api_key": "val,with;chars"}',
+      '"process.Ext.token": "tok_live_987654"',
+      'fn(token=abc123)',
+    ],
+    negative: [
+      'monkey=abc（key 非独立词）',
+      '今天天气不错',
+      '{"api_key": ""}',
+      '"process.Ext.token": {\n  "object": {\n    "type": "object"\n  }\n},',
+      '"api_key": [',
+      '"token": {}',
+      '"token": null',
+      '"token": true',
+      '"secret": false',
+      'token:\n  type: object',
+      '"token": "${API_TOKEN}"',
+      '"token": "***"',
+    ],
   },
 };
 
@@ -222,5 +243,13 @@ describe('内置检测器（每器 2 正例 2 反例）', () => {
       (args[0] as string).replace(args[p.group!] as string, '***'),
     );
     expect(out).toBe('Authorization: Bearer ***');
+  });
+
+  it('generic_secret 忽略 JSON 对象起始花括号并精确截断括号包裹的赋值', () => {
+    const det = DETECTOR_LIST.find((d) => d.id === 'generic_secret')!;
+    const schema =
+      '{\n  "process.Ext.token": {\n    "object": {\n      "type": "object"\n    }\n  }\n}';
+    expect(matches(det, schema)).toEqual([]);
+    expect(matches(det, 'fn(token=abc123)')).toEqual(['abc123']);
   });
 });

@@ -46,6 +46,16 @@ function isValidChineseId(value: string): boolean {
   return ID_CHECK_DIGITS[sum % 11] === value[17]?.toUpperCase();
 }
 
+const NON_SECRET_LITERALS = new Set(['null', 'true', 'false', 'undefined', 'none', 'nil', 'nan']);
+
+function isValidAssignedSecret(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || !/[A-Za-z0-9]/.test(trimmed)) return false;
+  if (/^\*{3,}$|^x{3,}$|^\.{3,}$/i.test(trimmed)) return false;
+  if (/^<[^>]+>$|^\$\{[^}]+\}$|^\{\{[^}]+\}\}$/.test(trimmed)) return false;
+  return !NON_SECRET_LITERALS.has(trimmed.toLowerCase());
+}
+
 export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
   email: {
     id: 'email',
@@ -214,16 +224,16 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
     name: '连接串密码',
     description: 'password=... 与 ://user:pass@host 中的密码段（仅替换密码）',
     patterns: [
-      // 无引号 key=value / "password": value 形式：仅替换值（第 2 组）
+      // 无引号 key=value / "password": value 形式：仅替换值（第 2 组），排除换行及对象/数组/括号结构定界符
       {
-        source: '(password[\'"]?\\s*[=:]\\s*)([^\\s\'",;}\\]\\uE000-\\uE019]+)',
+        source: '(password[\'"]?[ \\t]*[=:][ \\t]*)([^\\s\'",;{}\\[\\]()\\uE000-\\uE019]+)',
         flags: 'gi',
         group: 2,
       },
       // 带引号 key="value" / "password": "value" 形式：允许值内含分号、逗号、空格（第 3 组）
       {
         source:
-          '(password[\'"]?\\s*[=:]\\s*)([\'"])((?:\\\\.|(?!\\2)[^\\r\\n\\uE000-\\uE019])+)\\2',
+          '(password[\'"]?[ \\t]*[=:][ \\t]*)([\'"])((?:\\\\.|(?!\\2)[^\\r\\n\\uE000-\\uE019])+)\\2',
         flags: 'gi',
         group: 3,
       },
@@ -234,6 +244,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
         group: 2,
       },
     ],
+    validator: isValidAssignedSecret,
     defaultReplacement: '[PASSWORD_n]',
   },
 
@@ -256,21 +267,22 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
     name: '通用密钥赋值',
     description: 'api_key|secret|token|passwd 等键的值部分（仅替换值）',
     // 注意：按文档定义不含裸 "key"，避免与 openai_key 等具体检测器冲突；
-    // 值字符类排除内部令牌字符，防止包住已替换产物。
+    // 值字符类排除内部令牌字符及 JSON/YAML 结构定界符，防止包住已替换产物或对象/数组括号。
     patterns: [
       {
         source:
-          '\\b(api[_-]?key|secret|token|passwd|password|pwd)\\b([\'"]?\\s*[:=]\\s*)([\'"])((?:\\\\.|(?!\\3)[^\\r\\n\\uE000-\\uE019])+)\\3',
+          '\\b(api[_-]?key|secret|token|passwd|password|pwd)\\b([\'"]?[ \\t]*[:=][ \\t]*)([\'"])((?:\\\\.|(?!\\3)[^\\r\\n\\uE000-\\uE019])+)\\3',
         flags: 'gi',
         group: 4,
       },
       {
         source:
-          '\\b(api[_-]?key|secret|token|passwd|password|pwd)\\b([\'"]?\\s*[:=]\\s*)([^\\s\'",;}\\]\\uE000-\\uE019]+)',
+          '\\b(api[_-]?key|secret|token|passwd|password|pwd)\\b([\'"]?[ \\t]*[:=][ \\t]*)([^\\s\'",;{}\\[\\]()\\uE000-\\uE019]+)',
         flags: 'gi',
         group: 3,
       },
     ],
+    validator: isValidAssignedSecret,
     defaultReplacement: '[SECRET_n]',
   },
 };
