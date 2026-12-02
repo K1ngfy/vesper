@@ -50,6 +50,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | undefined>(undefined);
   const [installDir, setInstallDir] = useState<string | undefined>(undefined);
+  const [enableStats, setEnableStats] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const copiedTimerRef = useRef<number | undefined>(undefined);
   const windowIdRef = useRef<number | undefined>(undefined);
@@ -149,6 +150,7 @@ export default function App() {
         setGlobalEnabled(settings.globalEnabled);
         setScope(settings.siteScope ?? 'list');
         setInstallDir(settings.installDir);
+        setEnableStats(Boolean(settings.enableStats));
       }
       setUpdateState(upd);
       const effectiveScheme =
@@ -467,8 +469,24 @@ export default function App() {
       </div>
 
       <div className="text-center text-[11px] text-[var(--vesper-text-dim)]">
-        {t.popup.todayCount} <span className="text-[var(--vesper-accent)]">{count}</span>{' '}
-        {t.popup.times}
+        {enableStats ? (
+          <button
+            type="button"
+            title={t.popup.viewStats}
+            onClick={() =>
+              void chrome.tabs.create({ url: chrome.runtime.getURL('options.html#stats') })
+            }
+            className="hover:text-[var(--vesper-text)] hover:underline"
+          >
+            {t.popup.todayCount} <span className="text-[var(--vesper-accent)]">{count}</span>{' '}
+            {t.popup.times}
+          </button>
+        ) : (
+          <>
+            {t.popup.todayCount} <span className="text-[var(--vesper-accent)]">{count}</span>{' '}
+            {t.popup.times}
+          </>
+        )}
       </div>
     </div>
   );

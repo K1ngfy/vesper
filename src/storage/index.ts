@@ -30,6 +30,12 @@ import {
   ANTIGRAVITY_EDITOR_PERMISSION,
 } from '../core/antigravity';
 import { getDetector } from '../core/detectors';
+import {
+  createEmptyStatsStore,
+  localDateKey,
+  recordStatsEvent,
+  type StatsStore,
+} from '../core/stats';
 import type { Scheme, SiteMode, SiteRule, SiteScope } from '../core/types';
 import type { UpdateState } from '../core/update';
 
@@ -54,6 +60,10 @@ export interface Settings {
   installDir?: string;
   /** 是否在网页粘贴预览弹窗中显示可折叠的脱敏结果/原文对照区（默认关） */
   showPasteTextPreview?: boolean;
+  /** 是否开启本地匿名脱敏统计看板（默认关，仅按天聚合匿名计数，滚动保留 30 天） */
+  enableStats?: boolean;
+  /** 是否曾经开启过本地脱敏统计（用于关闭后显示「清理统计数据」入口） */
+  statsUsed?: boolean;
 }
 
 export interface MappingRecord {
@@ -66,11 +76,13 @@ export interface MappingRecord {
 export const LAST_MAPPING_KEY = 'vesper:lastMapping';
 export const MAPPING_HISTORY_KEY = 'vesper:mappings';
 export const UPDATE_STATE_KEY = 'vesper:update';
+export const STATS_KEY = 'vesper:stats';
+export const SETTINGS_KEY = 'vesper:settings';
 
 const KEYS = {
   schemes: 'vesper:schemes',
   sites: 'vesper:sites',
-  settings: 'vesper:settings',
+  settings: SETTINGS_KEY,
   meta: 'vesper:meta',
   count: 'vesper:dailyCount',
 } as const;
@@ -527,6 +539,41 @@ export const stableVault = createStableVault({
   lock: async (callback) => navigator.locks.request(STABLE_VAULT_KEY, callback),
 });
 
+// ---------- 本地匿名统计（默认关，滚动保留 30 天） ----------
+
+export async function getStats(): Promise<StatsStore> {
+  return (await get<StatsStore>(STATS_KEY)) ?? createEmptyStatsStore();
+}
+
+export async function recordStats(input: {
+  site: string;
+  ruleHits: Record<string, number>;
+}): Promise<void> {
+  if (!(await getSettings())?.enableStats) return;
+  await navigator.locks.request(STATS_KEY, async () => {
+    if (!(await getSettings())?.enableStats) return;
+    const current = await get<StatsStore>(STATS_KEY);
+    const next = recordStatsEvent(current, {
+      date: localDateKey(),
+      site: input.site,
+      ruleHits: input.ruleHits,
+    });
+    await set(STATS_KEY, next);
+  });
+}
+
+export async function getStatsBytes(): Promise<number> {
+  const raw = await get<StatsStore>(STATS_KEY);
+  if (!raw || Object.keys(raw.days ?? {}).length === 0) return 0;
+  return new TextEncoder().encode(JSON.stringify(raw)).byteLength;
+}
+
+export async function clearStats(): Promise<void> {
+  await navigator.locks.request(STATS_KEY, async () => {
+    await chrome.storage.local.remove(STATS_KEY);
+  });
+}
+
 // ---------- 版本更新状态 ----------
 
 export async function getUpdateState(): Promise<UpdateState | undefined> {
@@ -564,6 +611,7 @@ export async function exportAll(): Promise<ExportBundle> {
       globalMode: settings?.globalMode ?? 'preview',
       excludeHosts: settings?.excludeHosts ?? [],
       autoCheckUpdate: settings?.autoCheckUpdate ?? true,
+      enableStats: settings?.enableStats ?? false,
     },
   };
 }
@@ -592,7 +640,8 @@ export function validateImport(data: unknown): string | null {
     (settings.excludeHosts !== undefined &&
       (!Array.isArray(settings.excludeHosts) ||
         settings.excludeHosts.some((h) => typeof h !== 'string'))) ||
-    (settings.autoCheckUpdate !== undefined && typeof settings.autoCheckUpdate !== 'boolean')
+    (settings.autoCheckUpdate !== undefined && typeof settings.autoCheckUpdate !== 'boolean') ||
+    (settings.enableStats !== undefined && typeof settings.enableStats !== 'boolean')
   ) {
     return '设置结构不合法';
   }
@@ -730,20 +779,22 @@ export async function importAll(bundle: ExportBundle): Promise<void> {
 export async function clearAll(): Promise<void> {
   await navigator.locks.request('vesper:settings', () =>
     navigator.locks.request('vesper:count', () =>
-      navigator.locks.request(MAPPING_HISTORY_KEY, async () => {
-        await navigator.locks.request(STABLE_VAULT_KEY, () =>
-          chrome.storage.session.remove([
-            LAST_MAPPING_KEY,
-            STABLE_VAULT_KEY,
-            'vesper:pendingInput',
-            'vesper:pendingRestore',
-            'vesper:workbenchSource',
-            'vesper:sidepanelSource',
-          ]),
-        );
-        await chrome.storage.local.clear();
-        await ensureSeeded();
-      }),
+      navigator.locks.request(STATS_KEY, () =>
+        navigator.locks.request(MAPPING_HISTORY_KEY, async () => {
+          await navigator.locks.request(STABLE_VAULT_KEY, () =>
+            chrome.storage.session.remove([
+              LAST_MAPPING_KEY,
+              STABLE_VAULT_KEY,
+              'vesper:pendingInput',
+              'vesper:pendingRestore',
+              'vesper:workbenchSource',
+              'vesper:sidepanelSource',
+            ]),
+          );
+          await chrome.storage.local.clear();
+          await ensureSeeded();
+        }),
+      ),
     ),
   );
 }

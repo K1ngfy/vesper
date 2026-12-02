@@ -478,16 +478,26 @@ async function applyDesensitized(
   if (!scopeId || Object.keys(res.mapping).length) {
     void sendMessage({ type: 'RECORD_MAPPING', schemeId, mapping: res.mapping }).catch(() => {});
   }
-  if (outcome === 'inserted') {
-    const undo = insertion.getUndo();
-    showToast(
-      t.content.toastDesensitized(res.hitCount ?? res.hits.length),
-      undo
-        ? { variant: 'success', onUndo: undo.undo, onDismiss: undo.dispose }
-        : { variant: 'success' },
-    );
+  if (outcome === 'inserted' || outcome === 'copied') {
+    if (outcome === 'inserted') {
+      const undo = insertion.getUndo();
+      showToast(
+        t.content.toastDesensitized(res.hitCount ?? res.hits.length),
+        undo
+          ? { variant: 'success', onUndo: undo.undo, onDismiss: undo.dispose }
+          : { variant: 'success' },
+      );
+    }
     void sendMessage({ type: 'INCREMENT_COUNT' }).catch(() => {});
-  } else if (outcome === 'copied') {
-    void sendMessage({ type: 'INCREMENT_COUNT' }).catch(() => {});
+    const ruleHitCounts: Record<string, number> = {};
+    for (const hit of res.hits) {
+      ruleHitCounts[hit.ruleId] = (ruleHitCounts[hit.ruleId] ?? 0) + 1;
+    }
+    void sendMessage({
+      type: 'RECORD_STATS',
+      schemeId,
+      site: location.hostname,
+      ruleHitCounts,
+    }).catch(() => {});
   }
 }

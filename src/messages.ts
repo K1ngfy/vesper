@@ -49,6 +49,12 @@ export type Message =
   | { type: 'INCREMENT_COUNT'; by?: number }
   | { type: 'GET_DAILY_COUNT' }
   | { type: 'RECORD_MAPPING'; schemeId: string; mapping: Record<string, string> }
+  | {
+      type: 'RECORD_STATS';
+      schemeId: string;
+      site: string;
+      ruleHitCounts: Record<string, number>;
+    }
   | { type: 'REFRESH_SITE_REGISTRATIONS' }
   | { type: 'ENSURE_ENGINE' }
   | { type: 'CHECK_UPDATE'; force?: boolean }

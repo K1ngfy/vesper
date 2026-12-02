@@ -15,10 +15,12 @@ import { sendMessage } from '../../messages';
 import {
   clearAll,
   clearMappingCache,
+  clearStats,
   ensureSeeded,
   exportAll,
   getMappingCacheBytes,
   getSettings,
+  getStatsBytes,
   getUpdateState,
   importAll,
   UPDATE_STATE_KEY,
@@ -38,18 +40,24 @@ export default function SettingsTab() {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [clearedCache, setClearedCache] = useState(false);
   const [cacheBytes, setCacheBytes] = useState(0);
+  const [clearedStats, setClearedStats] = useState(false);
+  const [statsBytes, setStatsBytes] = useState(0);
   const [notice, setNotice] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const copiedTimerRef = useRef<number | undefined>(undefined);
   const clearCacheTimerRef = useRef<number | undefined>(undefined);
+  const clearStatsTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     void ensureSeeded()
-      .then(() => Promise.all([getSettings(), getUpdateState(), getMappingCacheBytes()]))
-      .then(([s, u, bytes]) => {
+      .then(() =>
+        Promise.all([getSettings(), getUpdateState(), getMappingCacheBytes(), getStatsBytes()]),
+      )
+      .then(([s, u, bytes, sBytes]) => {
         if (s) setSettings(s);
         setUpdateState(u);
         setCacheBytes(bytes);
+        setStatsBytes(sBytes);
       });
     const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area === 'local' && UPDATE_STATE_KEY in changes) {
@@ -60,6 +68,7 @@ export default function SettingsTab() {
     return () => {
       window.clearTimeout(copiedTimerRef.current);
       window.clearTimeout(clearCacheTimerRef.current);
+      window.clearTimeout(clearStatsTimerRef.current);
       chrome.storage.onChanged.removeListener(onChange);
     };
   }, []);
@@ -145,6 +154,22 @@ export default function SettingsTab() {
     setClearedCache(true);
     window.clearTimeout(clearCacheTimerRef.current);
     clearCacheTimerRef.current = window.setTimeout(() => setClearedCache(false), 2000);
+  }
+
+  async function onToggleEnableStats(checked: boolean) {
+    await update({
+      enableStats: checked,
+      ...(checked ? { statsUsed: true } : {}),
+    });
+    setStatsBytes(await getStatsBytes());
+  }
+
+  async function onClearStatsData() {
+    await clearStats();
+    setStatsBytes(0);
+    setClearedStats(true);
+    window.clearTimeout(clearStatsTimerRef.current);
+    clearStatsTimerRef.current = window.setTimeout(() => setClearedStats(false), 2000);
   }
 
   function formatCacheSize(bytes: number): string {
@@ -266,6 +291,33 @@ export default function SettingsTab() {
               onChange={(v) => void update({ showPasteTextPreview: v })}
             />
           </label>
+
+          <div className="flex items-stretch justify-between gap-4 px-4 py-3">
+            <label className="min-w-0 flex-1 cursor-pointer">
+              <span className="font-medium">{t.options.enableStats}</span>
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
+                {t.options.enableStatsDesc}
+              </span>
+            </label>
+            <div className="flex shrink-0 flex-col items-end justify-between gap-2">
+              <Toggle
+                checked={settings?.enableStats ?? false}
+                onChange={(v) => void onToggleEnableStats(v)}
+              />
+              {Boolean(settings?.statsUsed) && !(settings?.enableStats ?? false) && (
+                <button
+                  type="button"
+                  data-testid="clear-stats-data"
+                  onClick={() => void onClearStatsData()}
+                  className="whitespace-nowrap text-[10px] font-normal text-red-500/75 transition-colors hover:text-red-600 hover:underline"
+                >
+                  {clearedStats
+                    ? t.options.clearedStatsData
+                    : `${t.options.clearStatsData} (${formatCacheSize(statsBytes)})`}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
