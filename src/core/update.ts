@@ -183,18 +183,20 @@ export function shellQuotePath(path: string): string {
  * - 先解压到临时目录并校验 manifest.json 存在，再安全替换目标目录内容。
  */
 export function buildUpdateCommand(version: string, installDir?: string): string {
-  const zipUrl = buildReleaseZipUrl(version);
+  const normalized = normalizeVersion(version);
+  const zipUrl = buildReleaseZipUrl(normalized);
   if (!zipUrl) return '';
   const dirExpr = shellQuotePath(sanitizeInstallDir(installDir));
   return [
     `d=${dirExpr}`,
     't=$(mktemp -d)',
-    `curl -fsSL '${zipUrl}' -o "$t/vesper.zip"`,
+    `curl -fsSL --connect-timeout 15 --max-time 60 '${zipUrl}' -o "$t/vesper.zip"`,
     'unzip -qo "$t/vesper.zip" -d "$t/out"',
     'test -f "$t/out/manifest.json"',
     'mkdir -p "$d"',
     'find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +',
     'cp -R "$t/out"/. "$d"/',
     'rm -rf "$t"',
+    `printf 'VESPER v${normalized} 已更新到 %s，请返回扩展点击「重载扩展」生效\\n' "$d"`,
   ].join(' && ');
 }

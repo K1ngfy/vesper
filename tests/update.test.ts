@@ -105,10 +105,11 @@ describe('版本比较与 GitHub Release 解析', () => {
     const cmd = buildUpdateCommand('v0.3.5');
     expect(cmd).toContain('d="$HOME/"\'.vesper/extension\'');
     expect(cmd).toContain(
-      "curl -fsSL 'https://github.com/K1ngfy/vesper/releases/download/v0.3.5/vesper-0.3.5-chrome.zip'",
+      "curl -fsSL --connect-timeout 15 --max-time 60 'https://github.com/K1ngfy/vesper/releases/download/v0.3.5/vesper-0.3.5-chrome.zip'",
     );
     expect(cmd).toContain('test -f "$t/out/manifest.json"');
     expect(cmd).toContain('find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +');
+    expect(cmd).toContain("printf 'VESPER v0.3.5 已更新到 %s");
     expect(buildUpdateCommand('invalid')).toBe('');
   });
 });
