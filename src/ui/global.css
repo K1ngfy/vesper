@@ -81,14 +81,15 @@ body {
   overflow-wrap: inherit;
 }
 
-.vesper-scroll-text [role='button'].vesper-mark {
+.vesper-scroll-text .vesper-mark-interactive {
   cursor: pointer;
 }
 
 .vesper-scroll-text .vesper-mark-excluded {
-  background: transparent;
-  color: inherit;
-  text-decoration: underline dotted;
+  background: #fef3c7;
+  color: #b45309;
+  border-radius: 3px;
+  border-bottom: 1px dashed #f59e0b;
 }
 
 /* 工作台顶部命中规则标签栏：单行横向滚动，保持紧凑 */
@@ -99,27 +100,23 @@ body {
 .vesper-rule-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: none;
   max-width: 16rem;
-  padding: 2px 8px;
-  border: 1px solid #d4d4d4;
+  padding: 2px 9px;
+  border: 1px solid #86efac;
   border-radius: 9999px;
-  background: #ffffff;
-  color: var(--vesper-text);
+  background: #ecfdf5;
+  color: #15803d;
   font-size: 12px;
-  line-height: 1.35;
+  font-weight: 500;
+  line-height: 1.4;
   cursor: pointer;
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
     color 0.15s ease,
-    opacity 0.15s ease;
-}
-
-.vesper-rule-chip:hover {
-  border-color: #737373;
-  background: #f5f5f5;
+    transform 0.12s ease;
 }
 
 .vesper-rule-chip:focus-visible {
@@ -127,20 +124,26 @@ body {
   outline-offset: 1px;
 }
 
-.vesper-rule-chip[aria-pressed='false'] {
-  border-style: dashed;
-  border-color: #d4d4d4;
-  background: #f5f5f5;
-  color: var(--vesper-text-dim);
-  opacity: 0.72;
+.vesper-rule-chip[aria-pressed='true']:hover {
+  border-color: #4ade80;
+  background: #dcfce7;
 }
 
-.vesper-rule-chip[aria-pressed='false'] .vesper-rule-chip-name {
-  text-decoration: line-through;
+.vesper-rule-chip[aria-pressed='false'] {
+  border-color: #d1d5db;
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.vesper-rule-chip[aria-pressed='false']:hover {
+  border-color: #9ca3af;
+  background: #e5e7eb;
+  color: #374151;
 }
 
 .vesper-rule-chip-name {
   min-width: 0;
+  max-width: 11rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -148,34 +151,175 @@ body {
 
 .vesper-rule-chip-count {
   flex: none;
+  padding: 0 5px;
+  border-radius: 9999px;
   font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
-  color: var(--vesper-text-dim);
+  line-height: 1.4;
+  background: rgba(21, 128, 61, 0.12);
+  color: #166534;
 }
 
-.vesper-rule-chip-close {
+.vesper-rule-chip[aria-pressed='false'] .vesper-rule-chip-count {
+  background: rgba(107, 114, 128, 0.14);
+  color: #6b7280;
+}
+
+.vesper-temp-chip-wrap {
+  display: inline-flex;
+  align-items: center;
   flex: none;
+  padding-right: 4px;
+  border: 1px dashed #86efac;
+  border-radius: 9999px;
+  background: #ecfdf5;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.vesper-temp-chip-wrap[data-active='false'] {
+  border-color: #d1d5db;
+  background: #f3f4f6;
+}
+
+.vesper-rule-chip-temp {
+  border: 0;
+  border-radius: 9999px 0 0 9999px;
+  padding: 2px 5px 2px 7px;
+}
+
+.vesper-rule-chip-temp-tag {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.45;
+  background: rgba(21, 128, 61, 0.14);
+  color: #166534;
+}
+
+.vesper-rule-chip-temp[aria-pressed='false'] .vesper-rule-chip-temp-tag {
+  background: rgba(107, 114, 128, 0.16);
+  color: #4b5563;
+}
+
+.vesper-temp-chip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid rgba(21, 128, 61, 0.2);
+}
+
+.vesper-temp-chip-wrap[data-active='false'] .vesper-temp-chip-actions {
+  border-left-color: rgba(107, 114, 128, 0.22);
+}
+
+.vesper-temp-chip-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
   border-radius: 9999px;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--vesper-text-dim);
+  background: transparent;
+  color: #15803d;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
-.vesper-rule-chip:hover .vesper-rule-chip-close {
+.vesper-temp-chip-wrap[data-active='false'] .vesper-temp-chip-action {
+  color: #6b7280;
+}
+
+.vesper-temp-chip-action:hover {
+  background: rgba(17, 17, 17, 0.08);
+  color: #111111;
+}
+
+.vesper-temp-chip-action-danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+}
+
+.vesper-temp-chip-action:focus-visible {
+  outline: 2px solid var(--vesper-accent);
+  outline-offset: 1px;
+}
+
+/* 工作台脱敏结果列左侧 Gutter 脱敏位置指示栏与折叠控制 */
+.vesper-gutter-head {
+  flex: none;
+  width: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fafafa;
+  border-right: 1px solid var(--vesper-border);
+}
+
+.vesper-gutter-foot {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 10;
+  width: 24px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fafafa;
+  border-top: 1px solid var(--vesper-border);
+  border-right: 1px solid var(--vesper-border);
+}
+
+.vesper-fold-toggle,
+.vesper-gutter-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vesper-text-dim);
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.vesper-fold-toggle:hover:not(:disabled),
+.vesper-gutter-add:hover {
   background: rgba(17, 17, 17, 0.08);
   color: var(--vesper-text);
 }
 
-/* 工作台脱敏结果列左侧 Gutter 脱敏位置指示栏 */
+.vesper-fold-toggle:focus-visible,
+.vesper-gutter-add:focus-visible {
+  outline: 2px solid var(--vesper-accent);
+  outline-offset: 1px;
+}
+
+.vesper-fold-toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .vesper-gutter {
   position: relative;
   flex: none;
-  width: 14px;
+  width: 24px;
   background: #fafafa;
   border-right: 1px solid var(--vesper-border);
   user-select: none;
@@ -184,9 +328,113 @@ body {
 
 .vesper-gutter-marker {
   position: absolute;
-  left: 5px;
-  width: 4px;
-  border-radius: 2px;
+  left: 50%;
+  width: 12px;
+  height: 4px;
+  border-radius: 1px;
   background: #ef4444;
+  transform: translate(-50%, -50%);
   pointer-events: none;
+}
+
+.vesper-gutter-marker[data-status='revoked'] {
+  background: #3b82f6;
+}
+
+.vesper-gutter-marker[data-status='mixed'] {
+  background: linear-gradient(90deg, #ef4444 0 50%, #3b82f6 50% 100%);
+}
+
+.vesper-fold-group {
+  display: block;
+}
+
+.vesper-fold-gap {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin: 4px 0;
+  padding: 2px 8px;
+  border: 1px dashed #e5e7eb;
+  border-radius: 4px;
+  background: #fafafa;
+  color: var(--vesper-text-dim);
+  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.vesper-fold-gap:hover {
+  border-color: #d4d4d4;
+  background: #f3f4f6;
+  color: var(--vesper-text);
+}
+
+/* 悬停脱敏条目时显示的轻量级浮动操作标签 */
+.vesper-hover-popover {
+  position: fixed;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 4px 5px 4px 10px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--vesper-text);
+  box-shadow:
+    0 10px 24px -6px rgba(0, 0, 0, 0.14),
+    0 2px 6px -1px rgba(0, 0, 0, 0.06);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.vesper-hover-popover[data-placement='top'] {
+  transform: translate(-50%, -100%);
+}
+
+.vesper-hover-popover[data-placement='bottom'] {
+  transform: translate(-50%, 0);
+}
+
+.vesper-hover-popover-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--vesper-text-dim);
+  font-size: 11px;
+}
+
+.vesper-hover-popover-btn {
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #ffffff;
+  background: #111111;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.vesper-hover-popover-btn:hover {
+  background: #333333;
+}
+
+.vesper-hover-popover-btn[data-action='restore'] {
+  background: #16a34a;
+}
+
+.vesper-hover-popover-btn[data-action='restore']:hover {
+  background: #15803d;
 }

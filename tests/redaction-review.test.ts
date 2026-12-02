@@ -219,15 +219,28 @@ describe('rule name resolution and legacy fallback', () => {
 describe('redaction gutter line merging', () => {
   it('merges same-line hits and separates adjacent redacted lines', () => {
     const markers = mergeLineRects([
-      { top: 12.2, height: 18 },
-      { top: 12.8, height: 18 },
-      { top: 32.1, height: 18 },
+      { top: 12.2, height: 18, status: 'redacted' },
+      { top: 12.8, height: 18, status: 'redacted' },
+      { top: 32.1, height: 18, status: 'revoked' },
       { top: 72.0, height: 18 },
     ]);
     expect(markers).toEqual([
-      { top: 14, height: 15 },
-      { top: 34, height: 14 },
-      { top: 74, height: 14 },
+      { top: 14, height: 15, status: 'redacted' },
+      { top: 34, height: 14, status: 'revoked' },
+      { top: 74, height: 14, status: 'redacted' },
+    ]);
+  });
+
+  it('combines redacted and revoked hits on the same line into mixed status', () => {
+    const markers = mergeLineRects([
+      { top: 12.0, height: 18, status: 'redacted' },
+      { top: 12.4, height: 18, status: 'revoked' },
+      { top: 40.0, height: 18, status: 'revoked' },
+      { top: 40.2, height: 18, status: 'revoked' },
+    ]);
+    expect(markers).toEqual([
+      { top: 14, height: 14, status: 'mixed' },
+      { top: 42, height: 14, status: 'revoked' },
     ]);
   });
 
@@ -239,5 +252,165 @@ describe('redaction gutter line merging', () => {
         { top: Number.NaN, height: 18 },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe('overlapping rule visibility in RedactionReview', () => {
+  it('hides shadowed alternatives initially and promotes/restores them dynamically', () => {
+    const r = review('testcloud test testcloud test testcloud', [
+      keyword('testcloud', 'textcloud', 'Test1'),
+      keyword('test', 'text', 'Test2'),
+    ]);
+
+    expect(r.result.output).toBe('textcloud text textcloud text textcloud');
+    expect(r.entries).toHaveLength(8);
+    expect(r.visibleEntries).toHaveLength(5);
+    expect(r.visibleEntries.every((e) => e.primary && r.active.has(e.id))).toBe(true);
+    expect(r.visibleRules).toEqual([
+      { id: 'Test1', name: 'Test1', count: 3 },
+      { id: 'Test2', name: 'Test2', count: 2 },
+    ]);
+
+    // Disabling Test1 promotes the 3 shadowed Test2 matches into visibleEntries and visibleRules.
+    r.toggleRule('Test1');
+    expect(r.result.output).toBe('textcloud text textcloud text textcloud');
+    expect(r.visibleEntries).toHaveLength(8);
+    expect(r.visibleRules).toEqual([
+      { id: 'Test1', name: 'Test1', count: 3 },
+      { id: 'Test2', name: 'Test2', count: 5 },
+    ]);
+
+    // Re-enabling Test1 hides the shadowed Test2 alternatives again.
+    r.toggleRule('Test1');
+    expect(r.visibleEntries).toHaveLength(5);
+    expect(r.visibleRules).toEqual([
+      { id: 'Test1', name: 'Test1', count: 3 },
+      { id: 'Test2', name: 'Test2', count: 2 },
+    ]);
+  });
+
+  it('hides shadowed rule completely until higher-priority match is undone, and keeps exposed disabled alternative visible', () => {
+    const r = review('testcloud', [
+      keyword('testcloud', '[T1]', 'Test1'),
+      keyword('test', '[T2]', 'Test2'),
+    ]);
+
+    expect(r.visibleEntries).toHaveLength(1);
+    expect(r.visibleRules).toEqual([{ id: 'Test1', name: 'Test1', count: 1 }]);
+
+    // Uncheck the Test1 instance: Test2 is promoted and appears in visibleEntries/visibleRules.
+    const primaryId = r.visibleEntries[0]!.id;
+    r.toggleEntry(primaryId);
+    expect(r.result.output).toBe('[T2]cloud');
+    expect(r.visibleEntries).toHaveLength(2);
+    expect(r.visibleRules).toEqual([
+      { id: 'Test1', name: 'Test1', count: 1 },
+      { id: 'Test2', name: 'Test2', count: 1 },
+    ]);
+
+    // Uncheck the promoted Test2 instance: it stays visible (unchecked) so user can re-check it.
+    const altId = r.visibleEntries.find((e) => !e.primary)!.id;
+    r.toggleEntry(altId);
+    expect(r.result.output).toBe('testcloud');
+    expect(r.visibleEntries).toHaveLength(2);
+    expect(r.visibleRules).toEqual([
+      { id: 'Test1', name: 'Test1', count: 1 },
+      { id: 'Test2', name: 'Test2', count: 1 },
+    ]);
+
+    // Restore Test1: Test2 is covered again and hidden from visibleEntries/visibleRules.
+    r.toggleEntry(primaryId);
+    expect(r.result.output).toBe('[T1]');
+    expect(r.visibleEntries).toHaveLength(1);
+    expect(r.visibleRules).toEqual([{ id: 'Test1', name: 'Test1', count: 1 }]);
+  });
+
+  it('cascades visibility cleanly across three stacked overlapping rules', () => {
+    const r = review('abcdef', [
+      keyword('abcdef', '[R1]', 'R1'),
+      keyword('abcdef', '[R2]', 'R2'),
+      keyword('bcde', '[R3]', 'R3'),
+    ]);
+
+    expect(r.visibleRules).toEqual([{ id: 'R1', name: 'R1', count: 1 }]);
+
+    r.toggleRule('R1');
+    expect(r.result.output).toBe('[R2]');
+    expect(r.visibleRules).toEqual([
+      { id: 'R1', name: 'R1', count: 1 },
+      { id: 'R2', name: 'R2', count: 1 },
+    ]);
+
+    r.toggleRule('R2');
+    expect(r.result.output).toBe('a[R3]f');
+    expect(r.visibleRules).toEqual([
+      { id: 'R1', name: 'R1', count: 1 },
+      { id: 'R2', name: 'R2', count: 1 },
+      { id: 'R3', name: 'R3', count: 1 },
+    ]);
+
+    r.toggleRule('R2');
+    expect(r.result.output).toBe('[R2]');
+    expect(r.visibleRules).toEqual([
+      { id: 'R1', name: 'R1', count: 1 },
+      { id: 'R2', name: 'R2', count: 1 },
+    ]);
+  });
+});
+
+describe('review snapshot preservation across temporary rule updates', () => {
+  it('preserves single-entry and rule-level undos when a temporary rule is prepended or removed', () => {
+    const text = 'secret | alice | alice | bob';
+    const baseRules = [keyword('alice', '[A]', 'rule-a'), keyword('bob', '[B]', 'rule-b')];
+    const r1 = review(text, baseRules);
+
+    // Revoke first "alice" instance and disable rule-b completely.
+    const firstAliceId = r1.entries.find((e) => e.hit.ruleId === 'rule-a')!.id;
+    r1.toggleEntry(firstAliceId);
+    r1.toggleRule('rule-b');
+    expect(r1.result.output).toBe('secret | alice | [A] | bob');
+
+    const snapshot = r1.exportSnapshot();
+
+    // Add a temporary rule ahead of baseRules (shifts hit IDs and output indices).
+    const tempRule = keyword('secret', '[TEMP]', 'temp-1');
+    const schemeWithTemp: Scheme = {
+      id: 'test',
+      name: 'test',
+      isDefault: true,
+      enabled: true,
+      rules: [tempRule, ...baseRules],
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const r2 = new RedactionReview(text, desensitize(text, schemeWithTemp, true, true), snapshot);
+    expect(r2.result.output).toBe('[TEMP] | alice | [A] | bob');
+    expect(r2.disabledRules.has('rule-b')).toBe(true);
+    expect(r2.disabledEntries.size).toBe(1);
+
+    // Remove the temporary rule while keeping snapshot: existing undos remain intact.
+    const r3 = new RedactionReview(
+      text,
+      desensitize(text, { ...schemeWithTemp, rules: baseRules }, true, true),
+      r2.exportSnapshot(),
+    );
+    expect(r3.result.output).toBe('secret | alice | [A] | bob');
+  });
+
+  it('handles temporary rule conflicting with regular rule and falling back on toggle', () => {
+    const text = 'alice@example.com';
+    const tempRule = keyword('alice@example.com', '[VIP]', 'temp-vip');
+    const regularRule = keyword('alice@example.com', '[EMAIL_1]', 'reg-email');
+    const r = review(text, [tempRule, regularRule]);
+
+    expect(r.result.output).toBe('[VIP]');
+    expect(r.visibleRules).toEqual([{ id: 'temp-vip', name: 'temp-vip', count: 1 }]);
+
+    r.toggleRule('temp-vip');
+    expect(r.result.output).toBe('[EMAIL_1]');
+    expect(r.visibleRules).toEqual([
+      { id: 'temp-vip', name: 'temp-vip', count: 1 },
+      { id: 'reg-email', name: 'reg-email', count: 1 },
+    ]);
   });
 });

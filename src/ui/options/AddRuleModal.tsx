@@ -14,6 +14,10 @@ import RuleForm from './RuleForm';
 interface Props {
   initialType?: RuleType;
   initialRule?: Rule;
+  title?: string;
+  subtitle?: string;
+  showTest?: boolean;
+  onDelete?: () => void;
   onConfirm: (rule: Rule) => void;
   onCancel: () => void;
 }
@@ -77,7 +81,16 @@ const TYPE_OPTIONS: { value: RuleType; label: string }[] = [
   { value: 'builtin', label: t.options.ruleTypeBuiltin },
 ];
 
-export default function AddRuleModal({ initialType, initialRule, onConfirm, onCancel }: Props) {
+export default function AddRuleModal({
+  initialType,
+  initialRule,
+  title: customTitle,
+  subtitle,
+  showTest = true,
+  onDelete,
+  onConfirm,
+  onCancel,
+}: Props) {
   const isEdit = initialRule != null;
   const [initialDraft] = useState<Rule>(() =>
     initialRule ? cloneRule(initialRule) : makeDraft(initialType ?? 'keyword'),
@@ -113,7 +126,7 @@ export default function AddRuleModal({ initialType, initialRule, onConfirm, onCa
     });
   }
 
-  const title = isEdit ? t.options.editRuleTitle : t.options.addRuleTitle;
+  const title = customTitle ?? (isEdit ? t.options.editRuleTitle : t.options.addRuleTitle);
 
   return (
     <div
@@ -124,7 +137,9 @@ export default function AddRuleModal({ initialType, initialRule, onConfirm, onCa
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--vesper-border)] bg-white shadow-2xl"
+        className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl border border-[var(--vesper-border)] bg-white shadow-2xl ${
+          showTest ? 'max-w-2xl' : 'max-w-xl'
+        }`}
       >
         {/* 弹窗头部 */}
         <div className="flex items-center gap-3 border-b border-[var(--vesper-border)] px-5 py-3.5">
@@ -170,9 +185,15 @@ export default function AddRuleModal({ initialType, initialRule, onConfirm, onCa
 
         {/* 表单与多行测试预览主体 */}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {subtitle && (
+            <p className="mb-3 rounded-md border border-[var(--vesper-border)] bg-neutral-50 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
+              {subtitle}
+            </p>
+          )}
           <RuleForm
             rule={draft}
             onChange={setDraft}
+            showTest={showTest}
             nameError={touched && !draft.name.trim() ? t.options.errNameRequired : undefined}
           />
         </div>
@@ -181,6 +202,16 @@ export default function AddRuleModal({ initialType, initialRule, onConfirm, onCa
         <div className="flex items-center justify-between gap-3 border-t border-[var(--vesper-border)] bg-neutral-50/70 px-5 py-3.5 text-sm">
           <div className="min-w-0 flex-1 text-xs text-red-600">{touched && error ? error : ''}</div>
           <div className="flex shrink-0 gap-2">
+            {onDelete && (
+              <button
+                type="button"
+                data-testid="delete-temp-rule-modal"
+                className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-600 hover:border-red-500 hover:text-red-600"
+                onClick={onDelete}
+              >
+                {t.common.delete}
+              </button>
+            )}
             <button
               type="button"
               className="rounded-md border border-[var(--vesper-border)] bg-white px-4 py-1.5 text-sm hover:border-black"

@@ -1,19 +1,39 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
-import type { Hit } from '../core/types';
+
+export type GutterEntryStatus = 'redacted' | 'revoked';
+export type GutterMarkerStatus = GutterEntryStatus | 'mixed';
+
+export interface GutterSpan {
+  index: number;
+  length: number;
+  status: GutterEntryStatus;
+}
 
 export interface GutterMarker {
   top: number;
   height: number;
+  status: GutterMarkerStatus;
 }
 
-/** 将同一视觉行的多个矩形去重合并，并保留行间微间距以便区分相邻脱敏行。 */
-export function mergeLineRects(rects: readonly GutterMarker[]): GutterMarker[] {
+export interface RawGutterRect {
+  top: number;
+  height: number;
+  status?: GutterMarkerStatus;
+}
+
+function combineStatus(a: GutterMarkerStatus, b: GutterMarkerStatus): GutterMarkerStatus {
+  return a === b ? a : 'mixed';
+}
+
+/** 将同一视觉行的多个矩形去重合并并聚合状态，保留行间微间距以区分相邻脱敏行。 */
+export function mergeLineRects(rects: readonly RawGutterRect[]): GutterMarker[] {
   const valid = rects
     .filter((r) => Number.isFinite(r.top) && Number.isFinite(r.height) && r.height > 0)
+    .map((r) => ({ top: r.top, height: r.height, status: r.status ?? 'redacted' }))
     .sort((a, b) => a.top - b.top);
   if (!valid.length) return [];
 
-  const bands: { top: number; bottom: number }[] = [];
+  const bands: { top: number; bottom: number; status: GutterMarkerStatus }[] = [];
   for (const rect of valid) {
     const bottom = rect.top + rect.height;
     const prev = bands.at(-1);
@@ -23,18 +43,20 @@ export function mergeLineRects(rects: readonly GutterMarker[]): GutterMarker[] {
       if (Math.abs(rect.top - prev.top) < sameLineThreshold) {
         prev.top = Math.min(prev.top, rect.top);
         prev.bottom = Math.max(prev.bottom, bottom);
+        prev.status = combineStatus(prev.status, rect.status);
         continue;
       }
     }
-    bands.push({ top: rect.top, bottom });
+    bands.push({ top: rect.top, bottom, status: rect.status });
   }
 
-  return bands.map(({ top, bottom }) => {
+  return bands.map(({ top, bottom, status }) => {
     const rawHeight = bottom - top;
     const inset = rawHeight > 12 ? 2 : rawHeight > 6 ? 1 : 0;
     return {
       top: Math.round(top + inset),
       height: Math.max(6, Math.round(rawHeight - inset * 2)),
+      status,
     };
   });
 }
@@ -42,7 +64,9 @@ export function mergeLineRects(rects: readonly GutterMarker[]): GutterMarker[] {
 function sameMarkers(a: readonly GutterMarker[], b: readonly GutterMarker[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i]!.top !== b[i]!.top || a[i]!.height !== b[i]!.height) return false;
+    if (a[i]!.top !== b[i]!.top || a[i]!.height !== b[i]!.height || a[i]!.status !== b[i]!.status) {
+      return false;
+    }
   }
   return true;
 }
@@ -64,16 +88,22 @@ function findSegment(segments: readonly TextSegment[], offset: number): TextSegm
   return segments[lo]!;
 }
 
-/** 测量结果文本中全部有效脱敏命中覆盖的视觉行位置（相对 gutter 顶部）。 */
+/** 测量展示文本中所有脱敏/已撤销片段覆盖的视觉行位置及状态（相对 gutter 顶部）。 */
 export function measureRedactionMarkers(
   outputEl: HTMLElement,
   gutterEl: HTMLElement,
-  outputText: string,
-  hits: readonly Hit[],
+  displayText: string,
+  spans: readonly GutterSpan[],
 ): GutterMarker[] {
-  if (!hits.length) return [];
+  if (!spans.length) return [];
 
-  const walker = document.createTreeWalker(outputEl, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(outputEl, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return node.parentElement?.closest('[data-vesper-fold-gap]')
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT;
+    },
+  });
   const segments: TextSegment[] = [];
   let totalLength = 0;
   while (walker.nextNode()) {
@@ -86,7 +116,7 @@ export function measureRedactionMarkers(
 
   const gutterTop = gutterEl.getBoundingClientRect().top;
   const range = document.createRange();
-  const raw: GutterMarker[] = [];
+  const raw: RawGutterRect[] = [];
 
   const setCharRange = (startOffset: number, endOffset: number) => {
     const clampedStart = Math.max(0, Math.min(startOffset, totalLength - 1));
@@ -102,18 +132,19 @@ export function measureRedactionMarkers(
     return range.getBoundingClientRect();
   };
 
-  let cachedSingleLineEnd = -1;
-  for (let i = 0; i < hits.length; i++) {
-    const hit = hits[i]!;
-    if (hit.index < cachedSingleLineEnd) continue;
+  let cachedLineEnd = -1;
+  let cachedStatus: GutterEntryStatus | null = null;
+  for (let i = 0; i < spans.length; i++) {
+    const span = spans[i]!;
+    if (span.index < cachedLineEnd && span.status === cachedStatus) continue;
 
-    // 同一逻辑行存在多处命中且该行未折行时，仅测量一次以提升大文本多命中性能。
-    const nextHit = hits[i + 1];
-    if (nextHit) {
-      const nextNewline = outputText.indexOf('\n', hit.index);
-      const lineEnd = nextNewline === -1 ? outputText.length : nextNewline;
-      if (nextHit.index < lineEnd && lineEnd > 0) {
-        const lineStart = hit.index > 0 ? outputText.lastIndexOf('\n', hit.index - 1) + 1 : 0;
+    // 同一逻辑行未折行且状态一致时，仅测量一次以提升大文本多命中性能。
+    const nextSpan = spans[i + 1];
+    if (nextSpan) {
+      const nextNewline = displayText.indexOf('\n', span.index);
+      const lineEnd = nextNewline === -1 ? displayText.length : nextNewline;
+      if (nextSpan.index < lineEnd && lineEnd > 0) {
+        const lineStart = span.index > 0 ? displayText.lastIndexOf('\n', span.index - 1) + 1 : 0;
         const startRect = singleCharRect(lineStart);
         const endRect = singleCharRect(Math.max(lineStart, lineEnd - 1));
         if (
@@ -121,20 +152,28 @@ export function measureRedactionMarkers(
           endRect.height > 0 &&
           Math.abs(startRect.top - endRect.top) < 4
         ) {
-          raw.push({ top: startRect.top - gutterTop, height: startRect.height });
-          cachedSingleLineEnd = lineEnd;
+          raw.push({
+            top: startRect.top - gutterTop,
+            height: startRect.height,
+            status: span.status,
+          });
+          cachedLineEnd = lineEnd;
+          cachedStatus = span.status;
           continue;
         }
       }
     }
 
-    const hitLen = hit.replaced.length;
-    setCharRange(hit.index, hit.index + Math.max(1, hitLen));
+    setCharRange(span.index, span.index + Math.max(1, span.length));
     const rects = range.getClientRects();
     for (let r = 0; r < rects.length; r++) {
       const rect = rects[r]!;
       if (rect.height > 0) {
-        raw.push({ top: rect.top - gutterTop, height: rect.height });
+        raw.push({
+          top: rect.top - gutterTop,
+          height: rect.height,
+          status: span.status,
+        });
       }
     }
   }
@@ -142,13 +181,13 @@ export function measureRedactionMarkers(
   return mergeLineRects(raw);
 }
 
-/** 实时跟踪工作台脱敏结果区的脱敏行位置标记，响应文本编辑、撤销恢复及容器尺寸/换行变化。 */
+/** 实时跟踪工作台结果区的脱敏/撤销位置标记，响应内容编辑、折叠展开与容器尺寸变化。 */
 export function useRedactionGutter(
   outputTextRef: RefObject<HTMLElement | null>,
   gutterRef: RefObject<HTMLElement | null>,
-  outputText: string,
-  hits: readonly Hit[] | undefined,
-  revision: number,
+  displayText: string,
+  spans: readonly GutterSpan[] | undefined,
+  layoutKey: string | number,
   enabled: boolean,
 ): GutterMarker[] {
   const [markers, setMarkers] = useState<GutterMarker[]>([]);
@@ -156,7 +195,7 @@ export function useRedactionGutter(
   useLayoutEffect(() => {
     const outputEl = outputTextRef.current;
     const gutterEl = gutterRef.current;
-    if (!enabled || !outputEl || !gutterEl || !hits?.length) {
+    if (!enabled || !outputEl || !gutterEl || !spans?.length) {
       setMarkers((prev) => (prev.length ? [] : prev));
       return;
     }
@@ -164,7 +203,7 @@ export function useRedactionGutter(
     let frame = 0;
     const update = () => {
       frame = 0;
-      const next = measureRedactionMarkers(outputEl, gutterEl, outputText, hits);
+      const next = measureRedactionMarkers(outputEl, gutterEl, displayText, spans);
       setMarkers((prev) => (sameMarkers(prev, next) ? prev : next));
     };
     const schedule = () => {
@@ -180,7 +219,7 @@ export function useRedactionGutter(
       if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [outputTextRef, gutterRef, outputText, hits, revision, enabled]);
+  }, [outputTextRef, gutterRef, displayText, spans, layoutKey, enabled]);
 
   return markers;
 }

@@ -409,6 +409,49 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     await expect(editor).toHaveAttribute('data-read-text', '公司A\n联系 [EMAIL_1]');
     await expect(editor).toHaveAttribute('data-read-item', '公司A\n联系 [EMAIL_1]');
   });
+
+  test('重叠规则预览仅展示实际生效条目，撤销高优先级规则后才露出被覆盖的次级规则', async ({
+    page,
+  }) => {
+    await setup(page, 'preview');
+    const overlapping = makeSiteState('preview');
+    overlapping.scheme.rules = [
+      {
+        id: 'test1',
+        type: 'keyword',
+        enabled: true,
+        name: 'Test1',
+        pattern: 'testcloud',
+        replacement: '[T1]',
+        mode: 'fixed',
+      },
+      {
+        id: 'test2',
+        type: 'keyword',
+        enabled: true,
+        name: 'Test2',
+        pattern: 'test',
+        replacement: '[T2]',
+        mode: 'fixed',
+      },
+    ];
+    await setSiteState(page, overlapping);
+
+    await pasteInto(page, '#ta', 'testcloud test testcloud test testcloud');
+    const dialog = page.getByRole('dialog', { name: '粘贴预览' });
+    await expect(dialog.getByText(/检测到 5 处敏感信息/)).toBeVisible();
+
+    // 闭源 Shadow Tree 内仅 2 个规则标签 + .review-rows 容器(tabIndex=0) + 5 条生效行（无未脱敏的幽灵 Test2 行）：
+    // 从「取消」倒退 8 次 Shift+Tab 恰好落到第一个标签 Test1 上。
+    await dialog.getByRole('button', { name: '取消', exact: true }).focus();
+    for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+
+    // 取消 Test1 后，被覆盖的 3 处 Test2 自动接替脱敏，总脱敏数仍为 5 处。
+    await expect(dialog.getByText('已脱敏 5 处')).toBeVisible();
+    await dialog.getByRole('button', { name: '脱敏粘贴' }).click();
+    await expect(page.locator('#ta')).toHaveValue('[T2]cloud [T2] [T2]cloud [T2] [T2]cloud');
+  });
 });
 
 test.describe('富文本分批回填', () => {

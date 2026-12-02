@@ -39,6 +39,7 @@ export function useSyncScroll(
   text: string,
   edits: TextEdit[],
   enabled: boolean,
+  layoutKey?: unknown,
 ): void {
   useLayoutEffect(() => {
     const left = input.current;
@@ -53,7 +54,13 @@ export function useSyncScroll(
 
     const range = document.createRange();
     function positions(element: HTMLElement) {
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          return node.parentElement?.closest('[data-vesper-fold-gap]')
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_ACCEPT;
+        },
+      });
       const nodes: { node: Text; start: number }[] = [];
       let size = 0;
       while (walker.nextNode()) {
@@ -144,5 +151,5 @@ export function useSyncScroll(
       right.removeEventListener('scroll', scroll);
       mirror.remove();
     };
-  }, [input, output, outputText, text, edits, enabled]);
+  }, [input, output, outputText, text, edits, enabled, layoutKey]);
 }

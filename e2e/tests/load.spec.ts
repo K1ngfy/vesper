@@ -236,7 +236,10 @@ test('Popup 点击「侧边栏」在同步用户手势内打开原生侧边栏�
   );
 });
 
-test('工作台按实例撤销，高亮、规则标签与剪贴板保持一致', async ({ extCtx, extensionId }) => {
+test('工作台按实例悬停浮动标签撤销与恢复，高亮、规则标签与剪贴板保持一致', async ({
+  extCtx,
+  extensionId,
+}) => {
   const page = await extCtx.newPage();
   await page.goto(`chrome-extension://${extensionId}/workbench.html`);
   await extCtx.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -245,36 +248,66 @@ test('工作台按实例撤销，高亮、规则标签与剪贴板保持一致',
   await input.fill('前 a@example.com 中 a@example.com 后');
   const marks = result.locator('mark.vesper-mark-safe');
   await expect(marks).toHaveCount(2);
+
+  // 直接单击高亮不触发撤销，需通过悬停浮动标签操作
   await marks.first().click();
+  await expect(marks).toHaveCount(2);
+
+  await marks.first().hover();
+  const popover = page.getByTestId('mark-hover-popover');
+  await expect(popover).toBeVisible();
+  await expect(page.getByTestId('mark-hover-action')).toHaveText('撤销脱敏');
+  await page.getByTestId('mark-hover-action').click();
+
   await expect(marks).toHaveCount(1);
+  const excluded = result.locator('mark.vesper-mark-excluded');
+  await expect(excluded).toHaveCount(1);
+  expect(await excluded.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    'rgb(254, 243, 199)',
+  );
   await expect(result).toContainText('前 a@example.com 中 [EMAIL_1] 后');
+
+  // 规则标签动态显示有效/总命中数 1/2
+  const tag = page.locator('.review-tag').first();
+  await expect(tag).toContainText('1/2');
+
   await page.getByRole('button', { name: '复制结果' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     '前 a@example.com 中 [EMAIL_1] 后',
   );
-  const tag = page.locator('.review-tag').first();
+
+  // 点击绿色规则标签切换为灰色撤销态，再点击恢复
   await tag.click();
   await expect(marks).toHaveCount(0);
+  await expect(tag).toHaveAttribute('aria-pressed', 'false');
   await tag.click();
   await expect(marks).toHaveCount(1);
-  await result.locator('mark.vesper-mark-excluded').click();
+  await expect(tag).toHaveAttribute('aria-pressed', 'true');
+
+  // 悬停已撤销条目，通过浮动标签恢复脱敏
+  await excluded.hover();
+  await expect(popover).toBeVisible();
+  await expect(page.getByTestId('mark-hover-action')).toHaveText('恢复脱敏');
+  await page.getByTestId('mark-hover-action').click();
   await expect(marks).toHaveCount(2);
   await page.close();
 });
 
-test('工作台移除命中清单，顶部规则标签栏横跨全宽且左侧 Gutter 红色标记精确对齐并随撤销更新', async ({
+test('工作台默认折叠未变更行、Gutter 蓝/红/混合标记、悬停撤销及规则绿灰标签联动', async ({
   extCtx,
   extensionId,
 }) => {
   const page = await extCtx.newPage();
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.goto(`chrome-extension://${extensionId}/workbench.html`);
+  await extCtx.grantPermissions(['clipboard-read', 'clipboard-write']);
 
   const input = page.locator('textarea');
   const outputPane = page.getByTestId('workbench-pane-output');
   const result = outputPane.locator('div.vesper-scroll-text');
   const gutter = page.getByTestId('workbench-redaction-gutter');
   const markers = gutter.getByTestId('gutter-marker');
+  const foldToggle = outputPane.getByTestId('workbench-fold-toggle');
 
   // 第 1 行无脱敏，第 2 行双命中（邮箱 + 手机号），第 3 行无脱敏，第 4 行单命中（IPv4）
   await input.fill(
@@ -286,7 +319,7 @@ test('工作台移除命中清单，顶部规则标签栏横跨全宽且左侧 G
     ].join('\n'),
   );
 
-  // 1) 不存在独立「命中清单」区域，顶部规则栏横跨整个内容区
+  // 1) 不存在独立「命中清单」区域，顶部规则栏横跨整个内容区，标签无撤销图标且生效态为绿色
   await expect(page.getByText('命中清单')).toHaveCount(0);
   const ruleBar = page.getByTestId('workbench-rule-bar');
   await expect(ruleBar).toBeVisible({ timeout: 5000 });
@@ -294,55 +327,142 @@ test('工作台移除命中清单，顶部规则标签栏横跨全宽且左侧 G
   const splitBox = (await page.getByTestId('workbench-split').boundingBox())!;
   expect(Math.abs(barBox.x - splitBox.x)).toBeLessThan(2);
   expect(Math.abs(barBox.width - splitBox.width)).toBeLessThan(2);
-  // 单行紧凑高度，不挤占编辑空间
   expect(barBox.height).toBeLessThan(48);
 
-  // 三个命中的规则标签均显示完整规则名称（非纯数字）
   const tags = ruleBar.locator('.review-tag');
   await expect(tags).toHaveCount(3);
-  await expect(ruleBar).toContainText('邮箱');
-  await expect(ruleBar).toContainText('手机号');
-  await expect(ruleBar).toContainText('IPv4');
+  for (const name of ['邮箱', '手机号', 'IPv4']) {
+    const chip = ruleBar.locator('.review-tag', { hasText: name });
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    const text = (await chip.textContent()) ?? '';
+    expect(text).not.toContain('×');
+    expect(text).not.toContain('↶');
+    expect(await chip.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+      'rgb(236, 253, 245)',
+    );
+  }
 
-  // 2) 左侧 Gutter 仅在发生脱敏的 2 行（第 2 行和第 4 行）显示红色标记，且与对应文本行垂直精确对齐
+  // 2) 默认处于折叠状态：未变更的第 1、3 行隐藏，仅展示第 2、4 行及折叠占位，但复制仍为完整 4 行文本
+  await expect(foldToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 2/4 行');
+  await expect(result).not.toContainText('第一行普通文本没有敏感信息');
+  await expect(result).not.toContainText('第三行依然是普通说明文本');
+  await expect(result).toContainText('第二行包含 [EMAIL_1] 以及 [PHONE_1] 两处');
+  await expect(result).toContainText('第四行服务器地址 [IP_1]');
+  await expect(result.getByTestId('fold-gap')).toHaveCount(2);
+
+  await page.getByRole('button', { name: '复制结果' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    [
+      '第一行普通文本没有敏感信息',
+      '第二行包含 [EMAIL_1] 以及 [PHONE_1] 两处',
+      '第三行依然是普通说明文本',
+      '第四行服务器地址 [IP_1]',
+    ].join('\n'),
+  );
+
+  // 折叠状态下 Gutter 标记同样与可见变更行对齐
   await expect(markers).toHaveCount(2);
-  const markerBg = await markers.first().evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(markerBg).toBe('rgb(239, 68, 68)');
+  const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+  expect(
+    Math.abs(
+      centerY((await markers.nth(0).boundingBox())!) -
+        centerY((await result.locator('mark', { hasText: '[EMAIL_1]' }).boundingBox())!),
+    ),
+  ).toBeLessThan(4);
+
+  // 3) 点击 Gutter 顶部折叠按钮展开全部 4 行，红色标记精确对齐第 2 行与第 4 行
+  await foldToggle.click();
+  await expect(foldToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(result).toContainText('第一行普通文本没有敏感信息');
+  await expect(result).toContainText('第三行依然是普通说明文本');
+  await expect(markers).toHaveCount(2);
+  expect(await markers.first().evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    'rgb(239, 68, 68)',
+  );
 
   const emailMarkBox = (await result.locator('mark', { hasText: '[EMAIL_1]' }).boundingBox())!;
   const ipMarkBox = (await result.locator('mark', { hasText: '[IP_1]' }).boundingBox())!;
   const firstMarkerBox = (await markers.nth(0).boundingBox())!;
-  const secondMarkerBox = (await markers.nth(1).boundingBox())!;
-  const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+  expect(firstMarkerBox.width).toBeGreaterThan(firstMarkerBox.height);
+  expect(firstMarkerBox.width).toBeGreaterThanOrEqual(10);
+  expect(firstMarkerBox.height).toBeLessThanOrEqual(6);
   expect(Math.abs(centerY(firstMarkerBox) - centerY(emailMarkBox))).toBeLessThan(4);
-  expect(Math.abs(centerY(secondMarkerBox) - centerY(ipMarkBox))).toBeLessThan(4);
+  expect(
+    Math.abs(centerY((await markers.nth(1).boundingBox())!) - centerY(ipMarkBox)),
+  ).toBeLessThan(4);
 
-  // 3) 单条撤销：第 2 行撤销邮箱后仍有手机号，因此第 2 行标记保留；再撤销手机号后第 2 行标记消失
-  await result.locator('mark', { hasText: '[EMAIL_1]' }).click();
+  // 4) 同行多条目悬停撤销与 Gutter 混合/蓝色标记：
+  // 撤销第 2 行的邮箱（手机号仍有效）→ 第 2 行标记变为 mixed；再撤销手机号 → 第 2 行变为蓝色 revoked
+  await result.locator('mark', { hasText: '[EMAIL_1]' }).hover();
+  await page.getByTestId('mark-hover-action').click();
   await expect(markers).toHaveCount(2);
-  await result.locator('mark', { hasText: '[PHONE_1]' }).click();
-  await expect(markers).toHaveCount(1);
-  const remainingBox = (await markers.first().boundingBox())!;
-  expect(Math.abs(centerY(remainingBox) - centerY(ipMarkBox))).toBeLessThan(4);
+  await expect(markers.nth(0)).toHaveAttribute('data-status', 'mixed');
+  await expect(markers.nth(1)).toHaveAttribute('data-status', 'redacted');
 
-  // 4) 按规则标签取消 IPv4 脱敏：全部脱敏撤销，Gutter 标记清空；再次点击标签恢复
+  await result.locator('mark', { hasText: '[PHONE_1]' }).hover();
+  await page.getByTestId('mark-hover-action').click();
+  await expect(markers).toHaveCount(2);
+  await expect(markers.nth(0)).toHaveAttribute('data-status', 'revoked');
+  expect(await markers.nth(0).evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+    'rgb(59, 130, 246)',
+  );
+
+  // 恢复第 2 行手机号 → 变回 mixed；再恢复邮箱 → 变回纯红 redacted
+  await result.locator('mark.vesper-mark-excluded', { hasText: '13812345678' }).hover();
+  await expect(page.getByTestId('mark-hover-action')).toHaveText('恢复脱敏');
+  await page.getByTestId('mark-hover-action').click();
+  await expect(markers.nth(0)).toHaveAttribute('data-status', 'mixed');
+
+  await result.locator('mark.vesper-mark-excluded', { hasText: 'a@example.com' }).hover();
+  await page.getByTestId('mark-hover-action').click();
+  await expect(markers.nth(0)).toHaveAttribute('data-status', 'redacted');
+
+  // 5) 点击 IPv4 规则标签：变为灰色并仍保留在标签栏，Gutter 仅剩第 2 行标记；再点击恢复绿色
   const ipTag = ruleBar.locator('.review-tag', { hasText: 'IPv4' });
   await ipTag.click();
-  await expect(markers).toHaveCount(0);
-  await ipTag.click();
+  await page.mouse.move(0, 0);
+  await expect(ipTag).toBeVisible();
+  await expect(ipTag).toHaveAttribute('aria-pressed', 'false');
+  await expect
+    .poll(() => ipTag.evaluate((el) => getComputedStyle(el).backgroundColor))
+    .toBe('rgb(243, 244, 246)');
   await expect(markers).toHaveCount(1);
 
-  // 5) 长文本超 500 条命中（超过 HIGHLIGHT_LIMIT）及窄屏换行后，Gutter 标记仍实时更新并与目标行对齐
+  await ipTag.click();
+  await expect(ipTag).toHaveAttribute('aria-pressed', 'true');
+  await expect(markers).toHaveCount(2);
+
+  // 6) 再次折叠，验证长文本（> 500 命中）在折叠态下仅展示变更行并支持双栏同步滚动
+  await foldToggle.click();
+  await expect(foldToggle).toHaveAttribute('aria-expanded', 'false');
+
   const longLines = Array.from({ length: 1120 }, (_, i) =>
     i % 2 === 0 ? `第${i}行 ${'x'.repeat(24)} user${i}@example.com` : `第${i}行普通内容`,
   );
   await input.fill(longLines.join('\n'));
-  // 560 个偶数行均有命中（超过 500 高亮上限的部分同样有 Gutter 标记）
   await expect.poll(() => markers.count(), { timeout: 5000 }).toBeGreaterThanOrEqual(560);
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 560/1120 行');
 
-  // 缩窄视口触发文本折行，Gutter 标记自动重算并保持与底部内容同步滚动
-  await page.setViewportSize({ width: 640, height: 700 });
+  // 折叠态下左侧滚动到底部，右侧结果同步滚到底部，且最后一条 Gutter 标记仍在视口内
+  await input.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
   const scrollContainer = outputPane.locator('.overflow-auto').first();
+  await expect
+    .poll(async () => {
+      const containerBox = (await scrollContainer.boundingBox())!;
+      const lastMarkerBox = (await markers.last().boundingBox())!;
+      return (
+        lastMarkerBox.y >= containerBox.y - 4 &&
+        lastMarkerBox.y <= containerBox.y + containerBox.height
+      );
+    })
+    .toBe(true);
+
+  // 展开长文本并缩窄视口触发折行，验证 Gutter 标记自动重算
+  await foldToggle.click();
+  await page.setViewportSize({ width: 640, height: 700 });
   await scrollContainer.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });
@@ -356,6 +476,293 @@ test('工作台移除命中清单，顶部规则标签栏横跨全宽且左侧 G
       );
     })
     .toBe(true);
+
+  await page.close();
+});
+
+test('工作台还原模式默认折叠未变更行并显示位置标记，展开后可查看完整还原文本', async ({
+  extCtx,
+  extensionId,
+}) => {
+  const page = await extCtx.newPage();
+  await page.goto(`chrome-extension://${extensionId}/workbench.html`);
+  await extCtx.grantPermissions(['clipboard-read', 'clipboard-write']);
+
+  await page.evaluate(() =>
+    chrome.runtime.sendMessage({
+      type: 'RECORD_MAPPING',
+      schemeId: 'test',
+      mapping: { '[EMAIL_1]': 'alice@example.com' },
+    }),
+  );
+
+  await page.getByRole('button', { name: '还原模式' }).click();
+  await page.locator('textarea').fill(['普通前缀行', '联系人：[EMAIL_1]', '普通后缀行'].join('\n'));
+
+  const outputPane = page.getByTestId('workbench-pane-output');
+  const result = outputPane.locator('div.vesper-scroll-text');
+  const markers = page.getByTestId('workbench-redaction-gutter').getByTestId('gutter-marker');
+  const foldToggle = outputPane.getByTestId('workbench-fold-toggle');
+
+  await expect(result).toContainText('联系人：alice@example.com');
+  await expect(result).not.toContainText('普通前缀行');
+  await expect(markers).toHaveCount(1);
+
+  await page.getByRole('button', { name: '复制' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    ['普通前缀行', '联系人：alice@example.com', '普通后缀行'].join('\n'),
+  );
+
+  await foldToggle.click();
+  await expect(result).toContainText('普通前缀行');
+  await expect(result).toContainText('普通后缀行');
+  await expect(markers).toHaveCount(1);
+
+  await page.close();
+});
+
+test('工作台重叠规则仅显示当前生效标签，取消高优先级规则后动态露出并保留 Gutter 标记', async ({
+  extCtx,
+  extensionId,
+}) => {
+  const page = await extCtx.newPage();
+  await page.goto(`chrome-extension://${extensionId}/workbench.html`);
+  const originalSchemes = await page.evaluate(async () => {
+    const stored = await chrome.storage.local.get('vesper:schemes');
+    const schemes = stored['vesper:schemes'] as Array<{
+      id: string;
+      rules: Array<Record<string, unknown>>;
+    }>;
+    const next = schemes.map((s, idx) =>
+      idx === 0
+        ? {
+            ...s,
+            rules: [
+              {
+                id: 'overlap-1',
+                type: 'keyword',
+                enabled: true,
+                name: 'Test1',
+                pattern: 'testcloud',
+                replacement: '[T1]',
+                mode: 'fixed',
+              },
+              {
+                id: 'overlap-2',
+                type: 'keyword',
+                enabled: true,
+                name: 'Test2',
+                pattern: 'test',
+                replacement: '[T2]',
+                mode: 'fixed',
+              },
+            ],
+          }
+        : s,
+    );
+    await chrome.storage.local.set({ 'vesper:schemes': next });
+    return schemes;
+  });
+
+  try {
+    const input = page.locator('textarea');
+    const output = page.getByTestId('workbench-pane-output').locator('div.vesper-scroll-text');
+    const ruleBar = page.getByTestId('workbench-rule-bar');
+    const markers = page.getByTestId('workbench-redaction-gutter').getByTestId('gutter-marker');
+
+    await input.fill('testcloud');
+    await expect(output).toContainText('[T1]', { timeout: 5000 });
+    await expect(ruleBar.locator('.review-tag')).toHaveCount(1);
+    await expect(ruleBar).toContainText('Test1');
+    await expect(ruleBar).not.toContainText('Test2');
+    await expect(markers).toHaveCount(1);
+
+    // 取消 Test1：被覆盖的 Test2 动态露出，结果与 Gutter 标记保持有效
+    await ruleBar.locator('.review-tag', { hasText: 'Test1' }).click();
+    await expect(output).toContainText('[T2]cloud');
+    await expect(ruleBar.locator('.review-tag')).toHaveCount(2);
+    await expect(ruleBar).toContainText('Test2');
+    await expect(markers).toHaveCount(1);
+
+    // 再取消 Test2：完全恢复原文，Gutter 标记清空
+    await ruleBar.locator('.review-tag', { hasText: 'Test2' }).click();
+    await expect(output).toContainText('testcloud');
+    await expect(markers).toHaveCount(0);
+
+    // 恢复 Test1：Test2 重新被覆盖并从标签栏隐藏
+    await ruleBar.locator('.review-tag', { hasText: 'Test1' }).click();
+    await expect(output).toContainText('[T1]');
+    await expect(ruleBar.locator('.review-tag')).toHaveCount(1);
+    await expect(ruleBar).not.toContainText('Test2');
+    await expect(markers).toHaveCount(1);
+  } finally {
+    await page.evaluate(
+      (schemes) => chrome.storage.local.set({ 'vesper:schemes': schemes }),
+      originalSchemes,
+    );
+    await page.close();
+  }
+});
+
+test('工作台临时脱敏规则：Gutter + 入口、即时生效、不重置已有撤销、编辑删除及刷新清除', async ({
+  extCtx,
+  extensionId,
+}) => {
+  const page = await extCtx.newPage();
+  await page.setViewportSize({ width: 1080, height: 700 });
+  await page.goto(`chrome-extension://${extensionId}/workbench.html`);
+
+  const input = page.locator('textarea');
+  const outputPane = page.getByTestId('workbench-pane-output');
+  const result = outputPane.locator('div.vesper-scroll-text');
+  const ruleBar = page.getByTestId('workbench-rule-bar');
+  const addTempBtn = outputPane.getByTestId('workbench-add-temp-rule');
+  const markers = outputPane.getByTestId('workbench-redaction-gutter').getByTestId('gutter-marker');
+
+  const initialSchemes = await page.evaluate(async () => {
+    const stored = await chrome.storage.local.get('vesper:schemes');
+    return stored['vesper:schemes'];
+  });
+
+  // 1) 输入含常规命中与待新增临时规则词的文本，先对常规规则做单条撤销与规则级撤销
+  await input.fill(
+    [
+      '第一行未变更说明',
+      '邮箱 a@example.com 与 b@example.com',
+      '服务器 10.20.30.40',
+      '内部代号 星辰绝密 需要临时脱敏',
+    ].join('\n'),
+  );
+  await expect(result).toContainText('[EMAIL_1]', { timeout: 5000 });
+  await expect(result).toContainText('[IP_1]');
+
+  // 单条撤销 [EMAIL_1]，并取消 IPv4 规则
+  await result.locator('mark', { hasText: '[EMAIL_1]' }).hover();
+  await page.getByTestId('mark-hover-action').click();
+  await expect(result.locator('mark.vesper-mark-excluded')).toHaveCount(1);
+  await ruleBar.locator('.review-tag', { hasText: 'IPv4' }).click();
+  await expect(ruleBar.locator('.review-tag', { hasText: 'IPv4' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+
+  // 2) 验证 Gutter 末端 + 按钮悬停提示并点击打开轻量规则弹窗
+  await expect(addTempBtn).toBeVisible();
+  await expect(addTempBtn).toHaveAttribute('title', '添加临时脱敏规则');
+  await addTempBtn.click();
+
+  const modal = page.getByTestId('add-rule-modal');
+  await expect(modal).toBeVisible();
+  await expect(modal.getByText('添加临时脱敏规则')).toBeVisible();
+  await expect(modal.getByTestId('rule-test-input')).toHaveCount(0);
+
+  // 非空校验生效
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(modal.getByText('请先填写规则名称').first()).toBeVisible();
+
+  await modal.getByLabel(/规则名称/).fill('临时保密词');
+  await modal.getByPlaceholder('精确关键词原文').fill('星辰绝密');
+  await modal.getByPlaceholder(/替换文本/).fill('[TEMP_1]');
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(modal).toHaveCount(0);
+
+  // 3) 临时规则立即生效，且不重置已有的单条撤销和规则级撤销
+  await expect(result).toContainText('内部代号 [TEMP_1] 需要临时脱敏');
+  await expect(
+    result.locator('mark.vesper-mark-excluded', { hasText: 'a@example.com' }),
+  ).toHaveCount(1);
+  await expect(ruleBar.locator('.review-tag', { hasText: 'IPv4' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  // 展开确认已取消规则的文本仍保留原文 10.20.30.40，随后恢复折叠继续测试
+  await outputPane.getByTestId('workbench-fold-toggle').click();
+  await expect(result).toContainText('10.20.30.40');
+  await outputPane.getByTestId('workbench-fold-toggle').click();
+
+  // 顶部规则栏展示带「临时」标识的绿色标签，数字无乘号
+  const tempWrap = ruleBar.getByTestId('temp-rule-chip');
+  await expect(tempWrap).toHaveCount(1);
+  await expect(tempWrap).toContainText('临时');
+  await expect(tempWrap).toContainText('临时保密词');
+  const tempBtn = tempWrap.locator('.review-tag');
+  await expect(tempBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(tempBtn.locator('.vesper-rule-chip-count')).toHaveText('1');
+  expect((await tempBtn.textContent()) ?? '').not.toContain('×');
+
+  // 4) 支持临时规则的规则级撤销与恢复，以及单条悬停撤销（含折叠视图联动）
+  await tempBtn.click();
+  await expect(tempBtn).toHaveAttribute('aria-pressed', 'false');
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 1/4 行');
+  await outputPane.getByTestId('workbench-fold-toggle').click();
+  await expect(result).toContainText('内部代号 星辰绝密 需要临时脱敏');
+  await outputPane.getByTestId('workbench-fold-toggle').click();
+  await tempBtn.click();
+  await expect(tempBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 2/4 行');
+  await expect(result).toContainText('内部代号 [TEMP_1] 需要临时脱敏');
+
+  await result.locator('mark', { hasText: '[TEMP_1]' }).hover();
+  await page.getByTestId('mark-hover-action').click();
+  await expect(markers.last()).toHaveAttribute('data-status', 'revoked');
+  await result.locator('mark.vesper-mark-excluded', { hasText: '星辰绝密' }).hover();
+  await page.getByTestId('mark-hover-action').click();
+  await expect(result).toContainText('[TEMP_1]');
+
+  // 5) 编辑临时规则立即更新结果，同时保留已有撤销状态
+  await tempWrap.getByTestId('temp-rule-edit').click();
+  await expect(modal.getByText('编辑临时脱敏规则')).toBeVisible();
+  await modal.getByPlaceholder(/替换文本/).fill('[TEMP_2]');
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(result).toContainText('内部代号 [TEMP_2] 需要临时脱敏');
+  await expect(
+    result.locator('mark.vesper-mark-excluded', { hasText: 'a@example.com' }),
+  ).toHaveCount(1);
+
+  // 6) 新建与常规规则重叠的临时规则：临时规则优先，撤销后常规规则接替
+  await addTempBtn.click();
+  await modal.getByLabel(/规则名称/).fill('临时邮箱覆盖');
+  await modal.getByPlaceholder('精确关键词原文').fill('b@example.com');
+  await modal.getByPlaceholder(/替换文本/).fill('[VIP_MAIL]');
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(result).toContainText('[VIP_MAIL]');
+
+  const vipChip = ruleBar.locator('[data-testid="temp-rule-chip"]', { hasText: '临时邮箱覆盖' });
+  await vipChip.locator('.review-tag').click();
+  await expect(result).toContainText('[EMAIL_2]');
+
+  // 7) 删除临时规则后，原有规则与既有撤销状态不受影响
+  await vipChip.getByTestId('temp-rule-delete').click();
+  await expect(ruleBar.getByTestId('temp-rule-chip')).toHaveCount(1);
+  await tempWrap.getByTestId('temp-rule-delete').click();
+  await expect(ruleBar.getByTestId('temp-rule-chip')).toHaveCount(0);
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 1/4 行');
+  await outputPane.getByTestId('workbench-fold-toggle').click();
+  await expect(result).toContainText('内部代号 星辰绝密 需要临时脱敏');
+  await expect(
+    result.locator('mark.vesper-mark-excluded', { hasText: 'a@example.com' }),
+  ).toHaveCount(1);
+
+  // 8) 再次新增临时规则并验证未写入持久化存储、刷新后自动清除
+  await addTempBtn.click();
+  await modal.getByLabel(/规则名称/).fill('会话规则');
+  await modal.getByPlaceholder('精确关键词原文').fill('星辰绝密');
+  await modal.getByPlaceholder(/替换文本/).fill('[SESSION]');
+  await modal.getByTestId('confirm-add-rule').click();
+  await expect(ruleBar.getByTestId('temp-rule-chip')).toHaveCount(1);
+
+  const schemesAfterTemp = await page.evaluate(async () => {
+    const stored = await chrome.storage.local.get('vesper:schemes');
+    return stored['vesper:schemes'];
+  });
+  expect(schemesAfterTemp).toEqual(initialSchemes);
+
+  await page.reload();
+  await expect(page.getByTestId('workbench-rule-bar')).toHaveCount(0);
+  await input.fill('星辰绝密');
+  await page.waitForTimeout(250);
+  await expect(result).toContainText('星辰绝密');
+  await expect(ruleBar.getByTestId('temp-rule-chip')).toHaveCount(0);
 
   await page.close();
 });

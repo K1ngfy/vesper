@@ -8,8 +8,18 @@ export const reviewStyles = `
   .review-tags { max-height: 4.5rem; overflow: auto; flex: none; margin-bottom: 8px; }
   .review-controls button { font: inherit; color: inherit; cursor: pointer; }
   .review-controls button:disabled { cursor: default; opacity: .45; }
-  .review-tag, .review-pages button { padding: 2px 8px; border: 1px solid #9ca3af; border-radius: 10px; background: transparent; }
-  .review-tag[aria-pressed="false"] { opacity: .6; text-decoration: line-through; }
+  .review-tag { display: inline-flex; align-items: center; gap: 6px; max-width: 16rem; padding: 2px 6px 2px 9px; border: 1px solid #86efac; border-radius: 9999px; background: #ecfdf5; color: #15803d; font-size: 12px; font-weight: 500; line-height: 1.4; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+  .review-tag[aria-pressed="true"]:hover { background: #dcfce7; border-color: #4ade80; }
+  .review-tag[aria-pressed="false"] { border-color: #d1d5db; background: #f3f4f6; color: #6b7280; }
+  .review-tag[aria-pressed="false"]:hover { background: #e5e7eb; border-color: #9ca3af; color: #374151; }
+  .review-tag-name { min-width: 0; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .review-tag-count { flex: none; padding: 0 5px; border-radius: 9999px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; font-size: 11px; line-height: 1.4; background: rgba(21, 128, 61, 0.12); color: #166534; }
+  .review-tag[aria-pressed="false"] .review-tag-count { background: rgba(107, 114, 128, 0.14); color: #6b7280; }
+  .review-tag-action { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 9999px; color: #16a34a; transition: background-color .15s ease, color .15s ease; }
+  .review-tag[aria-pressed="true"]:hover .review-tag-action { background: rgba(21, 128, 61, 0.14); color: #15803d; }
+  .review-tag[aria-pressed="false"] .review-tag-action { color: #6b7280; }
+  .review-tag[aria-pressed="false"]:hover .review-tag-action { background: rgba(107, 114, 128, 0.14); color: #374151; }
+  .review-pages button { padding: 2px 8px; border: 1px solid #9ca3af; border-radius: 10px; background: transparent; }
   .review-pages { flex: none; justify-content: center; padding: 6px 0 2px; }
   .review-rows { scrollbar-gutter: stable; padding-right: 4px; }
   .review-row { display: block; width: 100%; text-align: left; padding: 8px 14px 8px 4px; border: 0; border-bottom: 1px dashed #e5e5e5; background: transparent; }
@@ -24,7 +34,7 @@ export const reviewStyles = `
   .review-choice:hover:not(:disabled)[aria-checked="true"] .review-check { background: #15803d; border-color: #15803d; }
   .review-row mark { background: #f3f4f6; color: #111; border-radius: 3px; padding: 0 3px; }
   .review-row del, .review-diff > span { color: #6b7280; }
-  .review-row:hover:not(:disabled), .review-tag:hover { background: #f3f4f6; }
+  .review-row:hover:not(:disabled), .review-pages button:hover:not(:disabled) { background: #f3f4f6; }
   .review-row:focus-visible, .review-tag:focus-visible, .review-pages button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 `;
 
@@ -38,6 +48,29 @@ function visualWidthEm(label: string): number {
     width += /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(ch) ? 1.05 : 0.62;
   }
   return width;
+}
+
+function createTagActionIcon(enabled: boolean): HTMLSpanElement {
+  const wrap = document.createElement('span');
+  wrap.className = 'review-tag-action';
+  wrap.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '10');
+  svg.setAttribute('height', '10');
+  svg.setAttribute('fill', 'none');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute(
+    'd',
+    enabled ? 'M4.5 4.5l7 7M11.5 4.5l-7 7' : 'M3.5 6h6a3.5 3.5 0 1 1 0 7H6.5M5.5 3.8 3.2 6l2.3 2.2',
+  );
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.7');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(path);
+  wrap.appendChild(svg);
+  return wrap;
 }
 
 function createCheckCircle(): HTMLSpanElement {
@@ -86,10 +119,6 @@ export function mountReviewControls(
   rows.tabIndex = 0;
   rows.setAttribute('role', 'region');
   rows.setAttribute('aria-label', t.content.previewList);
-  const maxRuleEm = review.rules.reduce((max, { name }) => Math.max(max, visualWidthEm(name)), 3.2);
-  const ruleColEm = Math.min(8.5, Math.max(3.5, Math.ceil((maxRuleEm + 0.4) * 2) / 2));
-  rows.style.setProperty('--review-rule-col', `${ruleColEm}em`);
-
   const pages = document.createElement('div');
   pages.className = 'review-pages';
   pages.setAttribute('aria-label', '分页');
@@ -97,8 +126,7 @@ export function mountReviewControls(
   container.append(panel);
 
   let page = 0;
-  const pageCount = Math.max(1, Math.ceil(review.entries.length / REVIEW_PAGE_SIZE));
-  const ruleNames = new Map(review.rules.map((rule) => [rule.id, rule.name]));
+  const allRuleNames = new Map(review.rules.map((rule) => [rule.id, rule.name]));
 
   function button(label: string, action: () => void) {
     const el = document.createElement('button');
@@ -111,16 +139,6 @@ export function mountReviewControls(
     return el;
   }
 
-  const ruleButtons = review.rules.map(({ id, name, count }) => {
-    const el = button(name, () => {
-      review.toggleRule(id);
-      refresh();
-      onChange();
-    });
-    el.className = 'review-tag';
-    tags.append(el);
-    return { el, id, name, count };
-  });
   const prev = button('上一页', () => navigate(page - 1));
   const next = button('下一页', () => navigate(page + 1));
   prev.textContent = '‹';
@@ -138,24 +156,62 @@ export function mountReviewControls(
   }
 
   function refresh() {
-    for (const { el, id, name, count } of ruleButtons) {
-      const enabled = !review.disabledRules.has(id);
-      el.textContent = `${name} × ${count} ${enabled ? '×' : '↶'}`;
-      const label = toggleLabel(enabled, name);
-      el.setAttribute('aria-pressed', String(enabled));
-      el.setAttribute('aria-label', label);
-      el.title = label;
-    }
-    const activeElement = (rows.getRootNode() as Document | ShadowRoot).activeElement;
-    const focusId = activeElement instanceof HTMLElement ? activeElement.dataset.entry : undefined;
+    const activeElement = (panel.getRootNode() as Document | ShadowRoot).activeElement;
+    const focusEntryId =
+      activeElement instanceof HTMLElement ? activeElement.dataset.entry : undefined;
+    const focusRuleId =
+      activeElement instanceof HTMLElement ? activeElement.dataset.rule : undefined;
+
+    const maxRuleEm = review.visibleRules.reduce(
+      (max, { name }) => Math.max(max, visualWidthEm(name)),
+      3.2,
+    );
+    const ruleColEm = Math.min(8.5, Math.max(3.5, Math.ceil((maxRuleEm + 0.4) * 2) / 2));
+    rows.style.setProperty('--review-rule-col', `${ruleColEm}em`);
+
+    let focusTag: HTMLButtonElement | undefined;
+    tags.replaceChildren(
+      ...review.visibleRules.map(({ id, name, count }) => {
+        const enabled = !review.disabledRules.has(id);
+        const label = toggleLabel(enabled, name);
+        const el = button(label, () => {
+          review.toggleRule(id);
+          refresh();
+          onChange();
+        });
+        el.className = 'review-tag';
+        el.dataset.rule = id;
+        const nameEl = document.createElement('span');
+        nameEl.className = 'review-tag-name';
+        nameEl.textContent = name;
+        const countEl = document.createElement('span');
+        countEl.className = 'review-tag-count';
+        countEl.textContent = String(count);
+        el.append(nameEl, countEl, createTagActionIcon(enabled));
+        el.setAttribute('aria-pressed', String(enabled));
+        if (id === focusRuleId) focusTag = el;
+        return el;
+      }),
+    );
+
+    const ruleNames = new Map(review.visibleRules.map((rule) => [rule.id, rule.name]));
+    const pageCount = Math.max(1, Math.ceil(review.visibleEntries.length / REVIEW_PAGE_SIZE));
+    page = Math.min(page, pageCount - 1);
     const scroll = rows.scrollTop;
-    const visible = review.entries.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE);
-    let focus: HTMLButtonElement | undefined;
+    const visible = review.visibleEntries.slice(
+      page * REVIEW_PAGE_SIZE,
+      (page + 1) * REVIEW_PAGE_SIZE,
+    );
+    let focusRow: HTMLButtonElement | undefined;
     rows.replaceChildren(
       ...visible.map(({ id, hit }) => {
         const active = review.active.get(id);
         const enabled = !review.disabledEntries.has(id) && !review.disabledRules.has(hit.ruleId);
-        const ruleName = hit.ruleName?.trim() || ruleNames.get(hit.ruleId) || t.options.ruleUnnamed;
+        const ruleName =
+          hit.ruleName?.trim() ||
+          ruleNames.get(hit.ruleId) ||
+          allRuleNames.get(hit.ruleId) ||
+          t.options.ruleUnnamed;
         const row = button(toggleLabel(enabled, ruleName), () => {
           review.toggleEntry(id);
           refresh();
@@ -183,15 +239,16 @@ export function mountReviewControls(
         }
 
         row.append(rule, diff, createCheckCircle());
-        if (row.dataset.entry === focusId) focus = row;
+        if (row.dataset.entry === focusEntryId) focusRow = row;
         return row;
       }),
     );
-    focus?.focus({ preventScroll: true });
+    focusTag?.focus({ preventScroll: true });
+    focusRow?.focus({ preventScroll: true });
     rows.scrollTop = scroll;
     prev.disabled = page === 0;
     next.disabled = page + 1 === pageCount;
-    status.textContent = `共 ${review.entries.length} 条 · ${page + 1} / ${pageCount}`;
+    status.textContent = `共 ${review.visibleEntries.length} 条 · ${page + 1} / ${pageCount}`;
   }
 
   refresh();
