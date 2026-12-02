@@ -6,6 +6,8 @@
  * 故提供 restoreWithMarks 返回分段标记；restore 仍返回纯字符串以兼容旧调用与单测。
  */
 
+import { isStableToken, stableMarkerCandidates, type StableToken } from './tokenization';
+
 export interface RestoreMark {
   /** 被还原片段（原值）在输出中的起始下标 */
   index: number;
@@ -99,4 +101,34 @@ export function restoreWithMarks(text: string, mapping: Record<string, string>):
 /** 还原为纯字符串（兼容旧调用 / 单测） */
 export function restore(text: string, mapping: Record<string, string>): string {
   return restoreWithMarks(text, mapping).output;
+}
+
+export interface ScopedRestoreResult extends RestoreResult {
+  matched: number;
+  unmatched: number;
+}
+
+export function restoreStable(text: string, entries: readonly StableToken[]): ScopedRestoreResult {
+  const mapping = new Map(entries.map(({ token, original }) => [token, original]));
+  const marks: RestoreMark[] = [];
+  const chunks: string[] = [];
+  let last = 0;
+  let length = 0;
+  let unmatched = 0;
+  for (const match of stableMarkerCandidates(text)) {
+    const placeholder = match[0];
+    const original = isStableToken(placeholder) ? mapping.get(placeholder) : undefined;
+    if (original === undefined) {
+      unmatched += 1;
+      continue;
+    }
+    const index = match.index!;
+    chunks.push(text.slice(last, index), original);
+    length += index - last;
+    marks.push({ index: length, length: original.length, placeholder, original });
+    last = index + placeholder.length;
+    length += original.length;
+  }
+  chunks.push(text.slice(last));
+  return { output: chunks.join(''), marks, matched: marks.length, unmatched };
 }

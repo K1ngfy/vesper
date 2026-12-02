@@ -1,6 +1,6 @@
 /**
  * 内置检测器单测（VESPEER.md 4.2：每个检测器至少 2 正例 + 2 反例）。
- * 直接对检测器正则断言，不经完整引擎。
+ * 直接验证检测器正则与校验函数，不经完整引擎。
  */
 import { describe, expect, it } from 'vitest';
 import { DETECTOR_LIST } from '../src/core/detectors';
@@ -11,10 +11,18 @@ function matches(det: Detector, text: string): string[] {
   for (const p of det.patterns) {
     const re = new RegExp(p.source, p.flags);
     let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) out.push(m[0]);
+    while ((m = re.exec(text)) !== null) {
+      const value = m[p.group ?? 0];
+      if (value && det.validator?.(value) !== false) out.push(value);
+    }
   }
   return out;
 }
+
+// 按格式构造的合成样本。
+const googleKey = 'AIza' + 'Ab0_-'.repeat(7);
+const slackBot = 'xoxb-1000000000-2000000000-' + 'Dummy0'.repeat(4);
+const gitlabPat = 'glpat-' + 'Fake0'.repeat(4);
 
 const CASES: Record<string, { positive: string[]; negative: string[] }> = {
   email: {
@@ -50,6 +58,50 @@ const CASES: Record<string, { positive: string[]; negative: string[] }> = {
     ],
     negative: ['ghp_short（过短）', 'ghx_aaaaaaaaaaaaaaaaaaaa（未知前缀）'],
   },
+  google_key: {
+    positive: [googleKey, '请求 ?key=' + googleKey + '&part=info'],
+    negative: [
+      googleKey.slice(0, -1),
+      googleKey + 'Z',
+      '_' + googleKey,
+      'prefix-' + googleKey,
+      'AIzB' + googleKey.slice(4),
+    ],
+  },
+  slack_token: {
+    positive: [
+      'Authorization: Bearer ' + slackBot,
+      'xoxb-1000000000-' + 'Dummy0'.repeat(4),
+      'xoxp-1000000000-2000000000-3000000000-' + 'Dummy0'.repeat(5),
+      'xoxa-2-' + 'Dummy0'.repeat(4),
+      'xoxr-' + 'Dummy0'.repeat(4),
+      'xoxs-1000000000-2000000000-3000000000-' + 'abcd1234'.repeat(4),
+      'xoxo-1000000000-2000000000-3000000000-' + 'abcd1234'.repeat(4),
+    ],
+    negative: [
+      'xoxb-short',
+      'xoxb-' + 'Dummy0'.repeat(4),
+      'prefix_' + slackBot,
+      slackBot + '_suffix',
+      'xoxz' + slackBot.slice(4),
+      'xoxp-1000000000-2000000000-3000000000-short',
+    ],
+  },
+  gitlab_token: {
+    positive: [
+      '{"access_token":"' + gitlabPat + '"}',
+      'glpat-' + 'Fake0'.repeat(6) + '.00example',
+      'gldt-' + 'Demo_'.repeat(4),
+      'glptt-' + 'abcdef0123'.repeat(4),
+    ],
+    negative: [
+      gitlabPat.slice(0, -1),
+      gitlabPat + 'Z',
+      'prefix-' + gitlabPat,
+      'glrt-' + gitlabPat.slice(6),
+      'glptt-' + 'abcdef0123'.repeat(2),
+    ],
+  },
   jwt: {
     positive: [
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
@@ -70,6 +122,43 @@ const CASES: Record<string, { positive: string[]; negative: string[] }> = {
   id_card_cn: {
     positive: ['11010119900307888X', '320311197006010011'],
     negative: ['110101199003077（17 位）', '1234567890123456789（19 位过长）'],
+  },
+  id_card_cn_strict: {
+    positive: ['身份证：110101200002290018。', '11010120000229019X', '11010120000229019x'],
+    negative: [
+      '123456789012345678',
+      '110101200002290019', // 校验位错误
+      '110101190002290011', // 1900 年不是闰年
+      '110101199904310019', // 4 月没有 31 日
+      '110101200013010018', // 月份超范围
+      '110101200002000017', // 日为 0
+      '110101000001010014', // 年为 0
+      '110101209902280019', // 出生日期在未来
+      '990101200002290011', // 地区无效
+      'id_110101200002290018',
+      '11010120000229019X0',
+    ],
+  },
+  bank_card_luhn: {
+    positive: [
+      '卡号：4111111111111111。',
+      '40000000000000006',
+      '400000000000000002',
+      '4000000000000000006',
+    ],
+    negative: [
+      '4111111111111112',
+      '订单号：1234567890123456',
+      'ORDER-4111111111111111',
+      'CARD4111111111111111',
+      '4111111111111111_1',
+      '0.4111111111111111',
+      '4111111111111111.0',
+      '04111111111111111',
+      '41111111111111110000',
+      '55555555555555555555',
+      '8888888888888888', // 重复数字恰好通过 Luhn，仍视为占位值。
+    ],
   },
   db_conn: {
     positive: [
@@ -104,7 +193,8 @@ describe('内置检测器（每器 2 正例 2 反例）', () => {
     const c = CASES[det.id]!;
     it(`${det.id} ${det.name}：正例命中`, () => {
       for (const text of c.positive) {
-        expect(matches(det, text).length, `应命中: ${text}`).toBeGreaterThan(0);
+        const found = matches(det, text);
+        expect(found, `应命中: ${text}`).toHaveLength(1);
       }
     });
     it(`${det.id} ${det.name}：反例不命中`, () => {

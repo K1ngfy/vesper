@@ -1,11 +1,22 @@
 /**
  * 引擎单测（VESPEER.md 第 9 节 fixture 必须全过）。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { applyRuleModeChange, desensitize, maskValue, testRule } from '../src/core/engine';
-import { createRestorer, restore } from '../src/core/restore';
+import { createRestorer, restore, restoreStable } from '../src/core/restore';
+import {
+  acceptedStableTokens,
+  applyCommittedTokens,
+  createTokenAllocator,
+  isStableToken,
+  stableBatchEnd,
+  stableTokensIn,
+} from '../src/core/tokenization';
 import { DETECTORS } from '../src/core/detectors';
-import type { BuiltinDetectorId, Rule, Scheme } from '../src/core/types';
+import { createDefaultScheme } from '../src/core/presets';
+import { RedactionReview } from '../src/core/redaction-review';
+import type { BuiltinDetectorId, DesensitizeResult, Rule, Scheme } from '../src/core/types';
+import { exportAll, importAll, validateImport, type ExportBundle } from '../src/storage';
 
 const FIXTURE_INPUT = `联系张三（zhangsan@acme-tech.com，13812345678），
 服务器 10.0.3.15 上的服务报错，key=sk-proj-abcdef123456，
@@ -38,6 +49,198 @@ function fixtureScheme(): Scheme {
     updatedAt: 0,
   };
 }
+
+describe('高置信检测器与算法校验', () => {
+  const card = '4111111111111111';
+  const invalidCard = '4111111111111112';
+  const invalidId = '110101190002290011';
+  const samples = [
+    ['google_key', 'GOOGLE_KEY', 'AIza' + 'Ab0_-'.repeat(7)],
+    ['slack_token', 'SLACK_TOKEN', 'xoxb-1000000000-2000000000-' + 'Dummy0'.repeat(4)],
+    ['gitlab_token', 'GITLAB_TOKEN', 'gldt-' + 'Demo_'.repeat(4)],
+    ['bank_card_luhn', 'BANK_CARD', card],
+    ['id_card_cn_strict', 'ID_CARD', '11010120000229019x'],
+  ] as const;
+
+  it.each(samples)('%s 生成可分批、可还原且可复用的 %s 令牌', (id, kind, value) => {
+    const scheme = {
+      ...fixtureScheme(),
+      rules: [{ ...builtinRule(id), mode: 'stable' as const }],
+    };
+    const text = '值：' + value + '\n重复：' + value;
+    const preview = desensitize(text, scheme, true, true);
+    expect(preview.hits.map((hit) => hit.original)).toEqual([value, value]);
+    const entries = acceptedStableTokens(preview.hits);
+    expect(entries).toHaveLength(1);
+    const token = entries[0]!.token;
+    expect(token).toMatch(new RegExp(String.raw`^\{\{VSP_${kind}_[a-f0-9]{32}\}\}$`));
+    expect(isStableToken(token)).toBe(true);
+    expect(stableTokensIn(preview.output)).toEqual(new Set([token]));
+    expect(stableBatchEnd(preview.output, 0, 8)).toBe(2);
+    expect(restoreStable(preview.output, entries)).toMatchObject({ output: text, matched: 2 });
+    expect(desensitize(text, scheme, true, true, createTokenAllocator(text, entries)).output).toBe(
+      preview.output,
+    );
+    expect(testRule(value, { ...scheme.rules[0]!, enabled: false }).hits).toHaveLength(1);
+  });
+
+  it.each(['fixed', 'numbered', 'mask', 'stable'] as const)('%s 只处理通过校验的值', (mode) => {
+    const scheme = {
+      ...fixtureScheme(),
+      rules: [{ ...builtinRule('bank_card_luhn'), mode }],
+    };
+    const text = [invalidCard, card, invalidCard, card].join('\n');
+    const result = desensitize(text, scheme);
+    expect(result.hits.map((hit) => hit.original)).toEqual([card, card]);
+    const replacement = result.hits[0]!.replaced;
+    expect(result.output).toBe([invalidCard, replacement, invalidCard, replacement].join('\n'));
+    if (mode === 'numbered') expect(replacement).toBe('[BANK_CARD_1]');
+  });
+
+  it('将捕获组交给校验器，并保留匹配前缀', () => {
+    const detector = DETECTORS.bearer;
+    const validator = vi.fn((value: string) => value === 'accepted');
+    DETECTORS.bearer = { ...detector, validator };
+    try {
+      const text = 'Authorization: Bearer rejected\nAuthorization: Bearer accepted';
+      const result = testRule(text, builtinRule('bearer'));
+      expect(validator.mock.calls).toEqual([['rejected'], ['accepted']]);
+      expect(result.hits.map((hit) => hit.sourceIndex)).toEqual([text.indexOf('accepted')]);
+      expect(result.output).toBe('Authorization: Bearer rejected\nAuthorization: Bearer [TOKEN_1]');
+    } finally {
+      DETECTORS.bearer = detector;
+    }
+  });
+
+  it('Worker 复核只将通过校验的重叠命中列为候补', async () => {
+    const scheme = {
+      ...fixtureScheme(),
+      rules: [
+        {
+          ...builtinRule('bank_card_luhn'),
+          id: 'earlier',
+          type: 'regex' as const,
+          pattern: String.raw`\d{16}`,
+          replacement: '[FIRST_n]',
+        },
+        { ...builtinRule('bank_card_luhn'), mode: 'stable' as const },
+      ],
+    };
+    const text = invalidCard + '\n' + card;
+    const stable = [
+      {
+        ruleId: scheme.rules[1]!.id,
+        original: card,
+        token: '{{VSP_BANK_CARD_' + '1'.repeat(32) + '}}',
+      },
+    ];
+    const worker = {
+      onmessage: (_event: { data: unknown }) => {},
+      postMessage: vi.fn<(message: { result: DesensitizeResult }) => void>(),
+    };
+    vi.stubGlobal('self', worker);
+    try {
+      await import('../src/core/engine.worker');
+      worker.onmessage({
+        data: structuredClone({ text, scheme, validate: false, review: true, stable }),
+      });
+      expect(worker.postMessage).toHaveBeenCalledOnce();
+      const result = worker.postMessage.mock.calls[0]![0].result;
+      expect(result.hits.map(({ original }) => original)).toEqual([invalidCard, card]);
+      expect(
+        result.alternatives?.map(({ original, replaced, sourceIndex }) => ({
+          original,
+          replaced,
+          sourceIndex,
+        })),
+      ).toEqual([
+        { original: card, replaced: stable[0]!.token, sourceIndex: invalidCard.length + 1 },
+      ]);
+      const review = new RedactionReview(text, result);
+      review.toggleRule('earlier');
+      expect(review.result.output).toBe(invalidCard + '\n' + stable[0]!.token);
+      expect(acceptedStableTokens(review.result.hits)).toEqual(stable);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('新建默认方案包含停用的高置信规则，旧方案与新规则可导入导出', async () => {
+    const scheme = {
+      ...fixtureScheme(),
+      rules: [builtinRule('id_card_cn'), { ...builtinRule('aws_ak'), mode: 'stable' as const }],
+    };
+    const legacy: ExportBundle = {
+      app: 'vesper',
+      schemaVersion: 2,
+      exportedAt: 0,
+      schemes: [scheme],
+      sites: [
+        {
+          id: 'old',
+          host: '',
+          matchPattern: '*://*.example.com/*',
+          schemeId: scheme.id,
+          enabled: true,
+          mode: 'preview',
+        },
+      ],
+      settings: {
+        globalEnabled: true,
+        activeSchemeId: scheme.id,
+        persistMappings: false,
+        siteScope: 'list',
+        globalMode: 'preview',
+        excludeHosts: [],
+        autoCheckUpdate: false,
+      },
+    };
+    const storage: Record<string, unknown> = {};
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: structuredClone(storage[key]) }),
+          set: async (entries: object) => Object.assign(storage, structuredClone(entries)),
+          remove: async (key: string) => delete storage[key],
+        },
+      },
+    });
+    vi.stubGlobal('navigator', {
+      locks: { request: (_name: string, run: () => unknown) => run() },
+    });
+    try {
+      await importAll(legacy);
+      const exported = await exportAll();
+      expect(exported.schemes).toEqual([scheme]);
+      expect(exported.sites[0]?.host).toBe('example.com');
+      const old = desensitize(invalidId + ' AKIAIOSFODNN7EXAMPLE', exported.schemes[0]!);
+      expect(old.output).toMatch(/^\[ID_1\] \{\{VSP_AWSAK_[a-f0-9]{32}\}\}$/);
+
+      const seed = createDefaultScheme();
+      for (const [id] of samples) {
+        expect(seed.rules.find((rule) => rule.pattern === id)).toMatchObject({ enabled: false });
+      }
+      const updated = {
+        ...exported,
+        schemes: [
+          {
+            ...scheme,
+            rules: [
+              ...scheme.rules,
+              ...samples.map(([id]) => ({ ...builtinRule(id), mode: 'stable' as const })),
+            ],
+          },
+        ],
+      };
+      await importAll(JSON.parse(JSON.stringify(updated)));
+      const reexported = await exportAll();
+      expect(reexported.schemes).toEqual(updated.schemes);
+      expect(validateImport(reexported)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe('文档第 9 节 fixture', () => {
   it('两处同一邮箱得到同一编号，各检测器命中正确，hits=5', () => {
@@ -424,5 +627,76 @@ describe('引擎通用行为', () => {
     const big = FIXTURE_INPUT.repeat(3000); // ~450KB 级文本
     const res = desensitize(big, fixtureScheme());
     expect(res.durationMs).toBeLessThan(100);
+  });
+});
+
+describe('stable random tokenization', () => {
+  const scheme = {
+    ...fixtureScheme(),
+    rules: [{ ...builtinRule('email'), mode: 'stable' as const }],
+  };
+
+  it('reuses an assigned value across jobs while isolating distinct originals and scopes', () => {
+    const text = 'a@example.com b@example.com a@example.com';
+    const first = desensitize(text, scheme);
+    const entries = acceptedStableTokens(first.hits);
+    expect(entries).toHaveLength(2);
+    expect(first.mapping).toEqual({});
+    expect(first.hits.map((hit) => hit.replaced)).toEqual([
+      entries[0]!.token,
+      entries[1]!.token,
+      entries[0]!.token,
+    ]);
+
+    const next = 'b@example.com a@example.com';
+    const reused = desensitize(next, scheme, true, false, createTokenAllocator(next, entries));
+    expect(reused.output).toBe(entries[1]!.token + ' ' + entries[0]!.token);
+    const isolated = desensitize(next, scheme);
+    expect(isolated.output).not.toContain(entries[0]!.token);
+    expect(isolated.output).not.toContain(entries[1]!.token);
+    expect(entries.every(({ token }) => isStableToken(token))).toBe(true);
+  });
+
+  it('retries source literals and collisions with existing or job-local tokens', () => {
+    const literal = '{{VSP_EMAIL_' + '0'.repeat(32) + '}}';
+    const existing = '{{VSP_EMAIL_' + '1'.repeat(32) + '}}';
+    const first = '{{VSP_EMAIL_' + '2'.repeat(32) + '}}';
+    const second = '{{VSP_EMAIL_' + '3'.repeat(32) + '}}';
+    const text = literal + ' a@example.com b@example.com';
+    const candidates = [literal, existing, first, first, second];
+    const allocator = createTokenAllocator(
+      text,
+      [{ ruleId: 'other', original: 'a@example.com', token: existing }],
+      () => candidates.shift()!,
+    );
+    const result = desensitize(text, scheme, true, false, allocator);
+    expect(result.output).toBe([literal, first, second].join(' '));
+    expect(candidates).toEqual([]);
+  });
+
+  it('rebinds only emitted hits without touching identical literals or cascading replacements', () => {
+    const text = 'a@example.com b@example.com';
+    const result = desensitize(text, scheme);
+    const [first, second] = acceptedStableTokens(result.hits);
+    const output = result.output + ' ' + first!.token;
+    expect(
+      applyCommittedTokens(output, result.hits, {
+        [first!.token]: second!.token,
+        [second!.token]: first!.token,
+      }),
+    ).toBe([second!.token, first!.token, first!.token].join(' '));
+  });
+
+  it('rule-test jobs use fresh temporary allocation and leave legacy modes unchanged', () => {
+    const sample = 'a@example.com a@example.com';
+    const rule = scheme.rules[0]!;
+    expect(testRule(sample, rule).output).not.toBe(testRule(sample, rule).output);
+    expect(testRule(sample, { ...rule, mode: 'fixed', replacement: 'EMAIL' }).output).toBe(
+      'EMAIL EMAIL',
+    );
+    expect(testRule(sample, { ...rule, mode: 'numbered' }).output).toBe('[EMAIL_1] [EMAIL_1]');
+    expect(testRule(sample, { ...rule, mode: 'mask', maskKeepDomain: true }).output).toBe(
+      '***@example.com ***@example.com',
+    );
   });
 });

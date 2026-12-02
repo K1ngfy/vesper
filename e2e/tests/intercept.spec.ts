@@ -55,28 +55,40 @@ async function setup(
   page: import('@playwright/test').Page,
   mode: 'auto' | 'preview' | 'warn-only',
   workerAvailable: boolean | 'deferred' = false,
+  scoped = false,
 ) {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.addInitScript(
-    ({ state, workerAvailable }) => {
+    ({ state, workerAvailable, scoped }) => {
       // chrome API 桩：GET_SITE_STATE 返回可变状态；onChanged 监听器可被测试触发
       const w = window as unknown as {
         chrome: unknown;
         __vesperState: unknown;
         __vesperStateReads: number;
         __vesperListeners: ((changes: unknown, area: string) => void)[];
+        __vesperCommits: { token: string; original: string; ruleId: string }[][];
         __finishRedaction?: (succeeded: boolean) => void;
       };
       w.__vesperState = state;
       w.__vesperStateReads = 0;
       w.__vesperListeners = [];
+      w.__vesperCommits = [];
       w.chrome = {
         runtime: {
           id: 'vesper-test',
-          sendMessage: (msg: { type?: string }) => {
+          sendMessage: (msg: { type?: string; entries?: (typeof w.__vesperCommits)[number] }) => {
             if (msg?.type === 'GET_SITE_STATE') {
               w.__vesperStateReads += 1;
               return Promise.resolve(w.__vesperState);
+            }
+            if (msg?.type === 'PREPARE_STABLE' && scoped) {
+              return Promise.resolve({ id: 'scope', entries: w.__vesperCommits.flat() });
+            }
+            if (msg?.type === 'COMMIT_STABLE' && scoped && msg.entries) {
+              w.__vesperCommits.push(msg.entries);
+              return Promise.resolve(
+                Object.fromEntries(msg.entries.map(({ token }) => [token, token])),
+              );
             }
             if (msg?.type === 'INCREMENT_COUNT') return Promise.resolve(1);
             if (msg?.type === 'RECORD_MAPPING') return Promise.resolve(undefined);
@@ -102,14 +114,15 @@ async function setup(
               },
               postMessage({ text }: { text: string }) {
                 const original = '星辰科技';
-                const replaced = '公司A';
+                const replaced = scoped ? '{{VSP_VALUE_' + 'a'.repeat(32) + '}}' : '公司A';
                 queueMicrotask(() =>
                   receive({
                     chunk: JSON.stringify({
                       output: text.replace(original, replaced),
                       hits: [
                         {
-                          ruleId: 'k1',
+                          ruleId: scoped ? 'r1' : 'k1',
+                          ...(scoped && { stable: true }),
                           ruleName: '机密词',
                           original,
                           replaced,
@@ -135,7 +148,21 @@ async function setup(
         },
       };
     },
-    { state: makeSiteState(mode), workerAvailable },
+    {
+      state: scoped
+        ? {
+            ...makeSiteState(mode),
+            scheme: {
+              ...makeSiteState(mode).scheme,
+              rules: makeSiteState(mode).scheme.rules.map((rule, index) =>
+                index === 0 ? { ...rule, mode: 'stable' } : rule,
+              ),
+            },
+          }
+        : makeSiteState(mode),
+      workerAvailable,
+      scoped,
+    },
   );
   await page.goto(`file://${FIXTURE}`);
   // 注入真实构建产物
@@ -701,5 +728,76 @@ test.describe('大文本脱敏动画', () => {
     await expect(page.getByText(/已阻止粘贴/)).toBeVisible();
     await finishRedaction(page, true);
     await expect(page.locator('#ta')).toHaveValue('');
+  });
+});
+
+test.describe('稳定令牌粘贴', () => {
+  async function commits(page: import('@playwright/test').Page) {
+    return page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __vesperCommits: { token: string; original: string; ruleId: string }[][];
+          }
+        ).__vesperCommits,
+    );
+  }
+
+  test('取消预览和撤销规则均不会提交候选令牌', async ({ page }) => {
+    await setup(page, 'preview', false, true);
+    await pasteInto(page, '#ta', '星辰科技');
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    expect(await commits(page)).toEqual([]);
+    await expect(page.locator('#ta')).toHaveValue('');
+
+    await pasteInto(page, '#ta', '星辰科技');
+    await page.getByRole('button', { name: '取消', exact: true }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Space');
+    await page.getByRole('button', { name: '脱敏粘贴' }).click();
+    await expect(page.locator('#ta')).toHaveValue('星辰科技');
+    expect(await commits(page)).toEqual([]);
+  });
+
+  test('配置变更取消正在处理的稳定令牌作业', async ({ page }) => {
+    await setup(page, 'auto', 'deferred', true);
+    await pasteInto(page, '#ta', '星辰科技' + 'x'.repeat(16_000));
+    await expect(page.getByRole('dialog', { name: '正在脱敏，请稍候…' })).toBeVisible();
+    await setSiteState(page, makeSiteState('auto'));
+    await expect(page.getByText(/本次粘贴已取消/)).toBeVisible();
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          __finishRedaction: (success: boolean) => void;
+        }
+      ).__finishRedaction(true),
+    );
+    await pasteInto(page, '#ta', '星辰科技');
+    await expect(page.locator('#ta')).toHaveValue('公司A');
+    expect(await commits(page)).toEqual([]);
+  });
+
+  test('批量回填在令牌前中断时，剪贴板收到完整令牌和剩余文本', async ({ page }) => {
+    await setup(page, 'auto', true, true);
+    const editor = page.locator('#ce');
+    await editor.evaluate((element) => {
+      element.addEventListener(
+        'input',
+        () => {
+          setTimeout(() => document.querySelector<HTMLTextAreaElement>('#ta')!.focus(), 0);
+        },
+        { once: true },
+      );
+    });
+    const prefix = 'x'.repeat(16_374);
+    const suffix = '\n' + 'some more text\n'.repeat(500);
+    await pasteInto(page, '#ce', prefix + '星辰科技' + suffix);
+    await expect(page.getByText(/粘贴中断，已复制尚未插入的部分/)).toBeVisible();
+    const recorded = await commits(page);
+    expect(recorded).toHaveLength(1);
+    expect(await editor.innerText()).toBe(prefix);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      recorded[0]![0]!.token + suffix,
+    );
   });
 });

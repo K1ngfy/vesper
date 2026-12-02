@@ -369,3 +369,141 @@ test('扩展引擎通过多段消息回传全部长命中', async ({ extCtx, ext
   expect(result.chunks).toBeGreaterThan(1);
   await page.close();
 });
+
+test('真实页面的稳定令牌在同一文档复用，按范围手动还原并可轮换清除', async () => {
+  const { cp, mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const dir = await mkdtemp(resolve(tmpdir(), 'vesper-tokenization-'));
+  const origin = 'https://token.test';
+  try {
+    await cp(EXT_PATH, dir, { recursive: true });
+    const manifestPath = resolve(dir, 'manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    manifest.host_permissions = ['*://*.token.test/*'];
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    const ctx = await chromium.launchPersistentContext('', {
+      headless: false,
+      args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`],
+    });
+    try {
+      const worker = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
+      const app = await ctx.newPage();
+      await app.goto(new URL('/workbench.html', worker.url()).href);
+      await app.evaluate(async () => {
+        const scheme = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_SCHEME' });
+        const stored = await chrome.storage.local.get('vesper:settings');
+        await chrome.storage.local.set({
+          'vesper:schemes': [
+            {
+              ...scheme,
+              rules: scheme.rules
+                .filter((rule: { pattern: string }) => rule.pattern === 'email')
+                .map((rule: object) => ({ ...rule, enabled: true, mode: 'stable' })),
+            },
+          ],
+          'vesper:sites': [
+            {
+              id: 'token-test',
+              host: 'token.test',
+              enabled: true,
+              mode: 'auto',
+              schemeId: scheme.id,
+            },
+          ],
+          'vesper:settings': {
+            ...(stored['vesper:settings'] as object),
+            autoCheckUpdate: false,
+            persistMappings: true,
+          },
+        });
+        await chrome.runtime.sendMessage({ type: 'REFRESH_SITE_REGISTRATIONS' });
+      });
+      await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+      await ctx.route(origin + '/**', (route) =>
+        route.fulfill({ contentType: 'text/html', body: '<textarea></textarea>' }),
+      );
+      const page = await ctx.newPage();
+      await page.goto(origin + '/');
+      const original = 'sample@example.com';
+      const pattern = /\{\{VSP_EMAIL_[0-9a-f]{32}\}\}/;
+      const paste = async (text: string) => {
+        const field = page.locator('textarea');
+        await field.fill('');
+        await page.evaluate((value) => navigator.clipboard.writeText(value), text);
+        await page.keyboard.press('ControlOrMeta+V');
+        await expect(field).toHaveValue(pattern);
+        return (await field.inputValue()).match(pattern)![0];
+      };
+      const initial = await paste(original);
+      // Large paste goes through the actual extension offscreen Worker.
+      expect(await paste('x'.repeat(16_000) + '\n' + original)).toBe(initial);
+      await page.reload();
+      await page.bringToFront();
+      const current = await paste(original);
+      expect(current).not.toBe(initial);
+
+      await app.evaluate(() => chrome.runtime.sendMessage({ type: 'OPEN_WORKBENCH' }));
+      await app.getByRole('button', { name: '还原模式' }).click();
+      const selection = app.getByLabel('还原范围');
+      await selection.selectOption('current');
+      await app.locator('textarea').fill(initial + ' ' + current);
+      const restore = app.getByRole('button', { name: '按范围还原' });
+      const output = app.getByTestId('workbench-pane-output').locator('.vesper-scroll-text');
+      await restore.click();
+      await expect(output).toContainText(initial + ' ' + original);
+      await expect(app.getByText('1 个令牌未匹配', { exact: false })).toBeVisible();
+      const local = await app.evaluate(() => chrome.storage.local.get());
+      expect(JSON.stringify(local)).not.toContain(original);
+      expect(JSON.stringify(local)).not.toContain(current);
+      await expect(page.locator('textarea')).toHaveValue(current);
+
+      await app.getByRole('button', { name: '新建还原范围' }).click();
+      await expect(selection.locator('optgroup option')).toHaveCount(3);
+      await restore.click();
+      await expect(output).toContainText(initial + ' ' + current);
+      await app.getByRole('button', { name: '清除选中范围' }).click();
+      await expect(app.getByText('此范围已过期、被清除或被回收。').last()).toBeVisible();
+
+      const historicalIds = await selection
+        .locator('optgroup option')
+        .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
+      await selection.selectOption(historicalIds.at(-1)!);
+      await restore.click();
+      await expect(output).toContainText(original + ' ' + current);
+
+      await app.getByRole('button', { name: '新建还原范围' }).click();
+      await expect(selection).toHaveValue('own');
+      await app.getByRole('button', { name: '脱敏模式' }).click();
+      await app.locator('textarea').fill(original);
+      await expect(output).toContainText(pattern);
+      const ownToken = (await output.innerText()).match(pattern)![0];
+      expect(ownToken).not.toBe(current);
+
+      await app.getByRole('button', { name: '还原模式' }).click();
+      await app.locator('textarea').fill(ownToken);
+      await restore.click();
+      await expect(output).toContainText(ownToken);
+
+      await app.getByRole('button', { name: '脱敏模式' }).click();
+      await expect(output).toContainText(pattern);
+      const copiedToken = (await output.innerText()).match(pattern)![0];
+      await app.getByRole('button', { name: '复制结果' }).click();
+      await expect(app.getByText('已复制', { exact: true })).toBeVisible();
+      await app.getByRole('button', { name: '还原模式' }).click();
+      await app.locator('textarea').fill(copiedToken);
+      await restore.click();
+      await expect(output).toContainText(original);
+
+      const sidebar = await ctx.newPage();
+      await sidebar.goto(new URL('/sidepanel.html', worker.url()).href);
+      await sidebar.locator('textarea').fill(original);
+      const sidebarOutput = sidebar.getByTestId('workbench-pane-output');
+      await expect(sidebarOutput).toContainText(pattern);
+      expect((await sidebarOutput.innerText()).match(pattern)![0]).not.toBe(copiedToken);
+    } finally {
+      await ctx.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

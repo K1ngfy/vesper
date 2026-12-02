@@ -42,6 +42,7 @@ const MODE_LABEL: Record<Rule['mode'], string> = {
   fixed: t.options.modeFixed,
   numbered: t.options.modeNumbered,
   mask: t.options.modeMask,
+  stable: t.options.modeStable,
 };
 
 const EditIcon = (
@@ -89,6 +90,7 @@ function getPatternSummary(rule: Rule): string {
 }
 
 function getReplacementSummary(rule: Rule): string {
+  if (rule.mode === 'stable') return t.options.modeStable;
   if (rule.mode === 'mask') {
     const head = rule.maskKeep?.head ?? 1;
     const tail = rule.maskKeep?.tail ?? 1;

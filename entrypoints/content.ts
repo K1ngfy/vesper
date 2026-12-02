@@ -15,7 +15,8 @@
  */
 import { desensitize } from '@/src/core/engine';
 import type { DesensitizeResult, Scheme, SiteRule } from '@/src/core/types';
-import { ENGINE_PORT, sendMessage } from '@/src/messages';
+import { createTokenAllocator, hasStableRules, type StableToken } from '@/src/core/tokenization';
+import { commitStableResult, ENGINE_PORT, prepareStable, sendMessage } from '@/src/messages';
 import { pickAdapter } from '@/src/content/adapters';
 import { installClipboardGuard } from '@/src/content/clipboard-guard';
 import { captureInsertion } from '@/src/content/insert';
@@ -172,6 +173,7 @@ function desensitizeInExtension(
   scheme: Scheme,
   signal: AbortSignal,
   mode: SiteRule['mode'],
+  stable?: StableToken[],
 ): Promise<DesensitizeResult> {
   return new Promise((resolve, reject) => {
     let port: chrome.runtime.Port | undefined;
@@ -209,7 +211,7 @@ function desensitizeInExtension(
             fail(error);
           }
         });
-        port.postMessage({ text, scheme, mode });
+        port.postMessage({ text, scheme, mode, stable });
       })
       .catch(fail);
   });
@@ -219,8 +221,9 @@ async function runPasteEngine(
   text: string,
   scheme: Scheme,
   mode: SiteRule['mode'],
-): Promise<DesensitizeResult> {
-  const close = showProcessing();
+  local: boolean,
+): Promise<{ result: DesensitizeResult; scopeId?: string }> {
+  const close = local ? () => {} : showProcessing();
   const controller = new AbortController();
   processing = controller;
   const { signal } = controller;
@@ -228,10 +231,21 @@ async function runPasteEngine(
   // A warm worker can finish before the browser paints the modal.
   const visibleUntil = performance.now() + MIN_PROCESSING_DISPLAY_MS;
   try {
-    return await desensitizeInExtension(text, scheme, signal, mode);
+    const scope = hasStableRules(scheme) ? await prepareStable(scheme.id) : undefined;
+    signal.throwIfAborted();
+    const result = local
+      ? desensitize(
+          text,
+          scheme,
+          true,
+          mode === 'preview',
+          createTokenAllocator(text, scope?.entries),
+        )
+      : await desensitizeInExtension(text, scheme, signal, mode, scope?.entries);
+    return { result, scopeId: scope?.id };
   } finally {
     const remaining = visibleUntil - performance.now();
-    if (!signal.aborted && remaining > 0 && document.visibilityState === 'visible') {
+    if (!local && !signal.aborted && remaining > 0 && document.visibilityState === 'visible') {
       await new Promise<void>((resolve) => setTimeout(resolve, remaining));
     }
     if (processing === controller) processing = undefined;
@@ -331,7 +345,12 @@ async function processPaste(
   const mode = current.site.mode;
   let awaitingConfirmation = false;
   try {
-    const res = result ?? (await runPasteEngine(original, current.scheme, mode));
+    const needsScope =
+      result?.hits.some((hit) => hit.stable) || result?.alternatives?.some((hit) => hit.stable);
+    const { result: res, scopeId } =
+      result && !needsScope
+        ? { result, scopeId: undefined }
+        : await runPasteEngine(original, current.scheme, mode, Boolean(result));
     if (result) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     if (!isCurrent()) return;
     const hitCount = res.hitCount ?? res.hits.length;
@@ -341,7 +360,7 @@ async function processPaste(
         showToast(t.content.toastWarn(hitCount), { variant: 'warning' });
       }
     } else if (mode === 'auto') {
-      await applyDesensitized(insertion, res, current.scheme.id, isCurrent);
+      await applyDesensitized(insertion, res, original, current.scheme.id, isCurrent, scopeId);
     } else {
       const release = () => {
         insertion.release();
@@ -349,7 +368,11 @@ async function processPaste(
       };
       showPreview(original, res, {
         onConfirm: (edited) => {
-          void applyDesensitized(insertion, edited, current.scheme.id, isCurrent).finally(release);
+          void applyDesensitized(insertion, edited, original, current.scheme.id, isCurrent, scopeId)
+            .catch(() => {
+              if (isCurrent()) showToast(t.content.stableCommitFailed, { variant: 'error' });
+            })
+            .finally(release);
         },
         onPasteOriginal: () => {
           void insertOrCopy(insertion, original, false, isCurrent).finally(release);
@@ -380,6 +403,7 @@ async function insertOrCopy(
   text: string,
   redacted: boolean,
   isCurrent: () => boolean,
+  stable = false,
 ): Promise<'inserted' | 'copied' | 'partial' | 'failed'> {
   if (!isCurrent()) return 'failed';
   let dismissProgress: (() => void) | undefined;
@@ -391,7 +415,7 @@ async function insertOrCopy(
   let offset = 0;
   let tooLarge = false;
   try {
-    const outcome = await insertion.insert(text, isCurrent);
+    const outcome = await insertion.insert(text, isCurrent, stable);
     if (outcome.status === 'inserted') return 'inserted';
     if (outcome.status === 'too-large') tooLarge = true;
     else offset = outcome.offset;
@@ -436,12 +460,18 @@ async function insertOrCopy(
 async function applyDesensitized(
   insertion: ReturnType<typeof captureInsertion>,
   res: DesensitizeResult,
+  original: string,
   schemeId: string,
   isCurrent: () => boolean,
+  scopeId?: string,
 ): Promise<void> {
-  const outcome = await insertOrCopy(insertion, res.output, true, isCurrent);
+  if (!isCurrent()) return;
+  const output = scopeId ? await commitStableResult(original, res, schemeId, scopeId) : res.output;
+  const outcome = await insertOrCopy(insertion, output, true, isCurrent, Boolean(scopeId));
   if (!isCurrent() || outcome === 'failed') return;
-  void sendMessage({ type: 'RECORD_MAPPING', schemeId, mapping: res.mapping }).catch(() => {});
+  if (!scopeId || Object.keys(res.mapping).length) {
+    void sendMessage({ type: 'RECORD_MAPPING', schemeId, mapping: res.mapping }).catch(() => {});
+  }
   if (outcome === 'inserted') {
     const undo = insertion.getUndo();
     showToast(

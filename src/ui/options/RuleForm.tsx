@@ -221,14 +221,21 @@ export default function RuleForm({ rule, onChange, showTest = true }: Props) {
             <option value="fixed">{t.options.modeFixed}</option>
             <option value="numbered">{t.options.modeNumbered}</option>
             <option value="mask">{t.options.modeMask}</option>
+            <option value="stable">{t.options.modeStable}</option>
           </select>
         </label>
 
         <div className="sm:col-span-2">
           <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-            {rule.mode === 'mask' ? t.options.ruleFieldMask : t.options.ruleFieldReplacement}
+            {rule.mode === 'stable'
+              ? t.options.modeStable
+              : rule.mode === 'mask'
+                ? t.options.ruleFieldMask
+                : t.options.ruleFieldReplacement}
           </span>
-          {rule.mode !== 'mask' ? (
+          {rule.mode === 'stable' ? (
+            <p className="text-xs text-[var(--vesper-text-dim)]">{t.options.stableRuleHint}</p>
+          ) : rule.mode !== 'mask' ? (
             <>
               <input
                 className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-black"

@@ -14,7 +14,7 @@ export interface Scheme {
 }
 
 export type RuleType = 'keyword' | 'regex' | 'builtin';
-export type ReplaceMode = 'fixed' | 'numbered' | 'mask';
+export type ReplaceMode = 'fixed' | 'numbered' | 'mask' | 'stable';
 
 export interface Rule {
   id: string;
@@ -45,6 +45,8 @@ export interface Hit {
   sourceIndex: number;
   /** 可接替命中的完整替换是否支持还原。 */
   reversible?: boolean;
+  /** This hit has an independently scoped stable token. */
+  stable?: true;
 }
 
 export interface DesensitizeResult {
@@ -82,7 +84,7 @@ export interface SiteRule {
   selector?: string;
 }
 
-/** 内置检测器 ID（文档 4.2，共 12 个） */
+/** 内置检测器 ID */
 export type BuiltinDetectorId =
   | 'email'
   | 'phone_cn'
@@ -90,9 +92,14 @@ export type BuiltinDetectorId =
   | 'openai_key'
   | 'aws_ak'
   | 'github_token'
+  | 'google_key'
+  | 'slack_token'
+  | 'gitlab_token'
   | 'jwt'
   | 'private_key'
   | 'id_card_cn'
+  | 'id_card_cn_strict'
+  | 'bank_card_luhn'
   | 'db_conn'
   | 'bearer'
   | 'generic_secret';
@@ -112,6 +119,10 @@ export interface Detector {
   name: string;
   description: string;
   patterns: DetectorPattern[];
+  /** 校验实际替换的值，有捕获组时只接收指定组。 */
+  validator?: (value: string) => boolean;
+  /** 新检测器可显式指定稳定令牌的类型段。 */
+  stableKind?: string;
   /** numbered 模式默认占位符模板（`n` 会被编号替换） */
   defaultReplacement: string;
 }

@@ -125,6 +125,7 @@ export class RedactionReview {
                     original: this.text.slice(start, stop),
                     replaced: '[MASKED]',
                     reversible: false,
+                    stable: undefined,
                   },
                 },
           );
@@ -152,6 +153,7 @@ export class RedactionReview {
       else this.active.set(id, [positioned]);
       cursor = end(hit);
       length += hit.replaced.length;
+      if (hit.stable) continue;
       const mappedInitially =
         Object.hasOwn(this.initial.mapping, hit.replaced) &&
         this.initial.mapping[hit.replaced] === hit.original;
