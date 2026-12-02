@@ -37,7 +37,7 @@ export const DEFAULT_EXCLUDE_HOSTS: string[] = [
   'localhost',
 ];
 
-function builtinRule(id: BuiltinDetectorId, enabled: boolean): Rule {
+export function createBuiltinRule(id: BuiltinDetectorId, enabled: boolean): Rule {
   const det = DETECTORS[id];
   return {
     id: genId(),
@@ -62,7 +62,7 @@ const DEFAULT_ENABLED: BuiltinDetectorId[] = [
   'ipv4',
 ];
 
-const ALL_ORDERED: BuiltinDetectorId[] = [
+export const ALL_ORDERED_BUILTINS: BuiltinDetectorId[] = [
   // 具体在前
   'openai_key',
   'aws_ak',
@@ -70,17 +70,33 @@ const ALL_ORDERED: BuiltinDetectorId[] = [
   'google_key',
   'slack_token',
   'gitlab_token',
+  'cloud_dev_token',
+  'crypto_key',
+  'seed_phrase',
   'jwt',
   'private_key',
   'id_card_cn_strict',
   'bank_card_luhn',
+  'iban',
+  'us_ssn',
+  'passport',
+  'birthday',
+  'device_serial',
   'id_card_cn',
   'email',
   'phone_cn',
+  'cloud_bucket',
+  'user_host',
+  'home_username',
+  'mac_address',
+  'public_ipv4',
   'ipv4',
+  'ipv6',
   // 宽泛/部分替换在后
   'db_conn',
   'bearer',
+  'cookie_auth',
+  'cjk_secret',
   'generic_secret',
 ];
 
@@ -91,7 +107,7 @@ export function createDefaultScheme(): Scheme {
     name: '默认方案',
     isDefault: true,
     enabled: true,
-    rules: ALL_ORDERED.map((id) => builtinRule(id, DEFAULT_ENABLED.includes(id))),
+    rules: ALL_ORDERED_BUILTINS.map((id) => createBuiltinRule(id, DEFAULT_ENABLED.includes(id))),
     createdAt: now,
     updatedAt: now,
   };

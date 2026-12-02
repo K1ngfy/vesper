@@ -3,28 +3,46 @@
  */
 import { useEffect, useState } from 'react';
 import { hasAvailableUpdate, type UpdateState } from '@/src/core/update';
-import { getUpdateState, UPDATE_STATE_KEY } from '@/src/storage';
+import {
+  getSettings,
+  getUpdateState,
+  SETTINGS_KEY,
+  UPDATE_STATE_KEY,
+  type Settings,
+} from '@/src/storage';
 import SchemesTab from '@/src/ui/options/SchemesTab';
 import SitesTab from '@/src/ui/options/SitesTab';
+import StatsTab from '@/src/ui/options/StatsTab';
 import SettingsTab from '@/src/ui/options/SettingsTab';
 import VesperLogo from '@/src/ui/VesperLogo';
 import { t } from '@/src/i18n';
 
-type Tab = 'schemes' | 'sites' | 'settings';
+type Tab = 'schemes' | 'sites' | 'stats' | 'settings';
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>(() =>
-    location.hash === '#settings' ? 'settings' : 'schemes',
-  );
+  const [tab, setTab] = useState<Tab>(() => {
+    if (location.hash === '#settings') return 'settings';
+    if (location.hash === '#stats') return 'stats';
+    return 'schemes';
+  });
+  const [enableStats, setEnableStats] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | undefined>(undefined);
   const version = chrome.runtime.getManifest().version;
   const hasUpdate = hasAvailableUpdate(version, updateState);
 
   useEffect(() => {
-    void getUpdateState().then((s) => setUpdateState(s));
+    void Promise.all([getUpdateState(), getSettings()]).then(([u, s]) => {
+      setUpdateState(u);
+      setEnableStats(Boolean(s?.enableStats));
+    });
     const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === 'local' && UPDATE_STATE_KEY in changes) {
+      if (area !== 'local') return;
+      if (UPDATE_STATE_KEY in changes) {
         setUpdateState(changes[UPDATE_STATE_KEY]?.newValue as UpdateState | undefined);
+      }
+      if (SETTINGS_KEY in changes) {
+        const next = changes[SETTINGS_KEY]?.newValue as Settings | undefined;
+        setEnableStats(Boolean(next?.enableStats));
       }
     };
     chrome.storage.onChanged.addListener(onChange);
@@ -34,6 +52,7 @@ export default function App() {
   const tabs: { id: Tab; label: string; showDot?: boolean }[] = [
     { id: 'schemes', label: t.options.tabSchemes },
     { id: 'sites', label: t.options.tabSites },
+    ...(enableStats ? [{ id: 'stats' as const, label: t.options.tabStats }] : []),
     { id: 'settings', label: t.options.tabSettings, showDot: hasUpdate },
   ];
 
@@ -77,6 +96,7 @@ export default function App() {
 
       {tab === 'schemes' && <SchemesTab />}
       {tab === 'sites' && <SitesTab />}
+      {tab === 'stats' && <StatsTab onGoSettings={() => setTab('settings')} />}
       {tab === 'settings' && <SettingsTab />}
     </div>
   );

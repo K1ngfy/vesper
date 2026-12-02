@@ -26,6 +26,7 @@ import { t } from '@/src/i18n';
 interface Ctx {
   site: SiteRule;
   scheme: Scheme;
+  showPasteTextPreview: boolean;
 }
 
 /** 当前生效的拦截上下文；配置变化时实时刷新，不在闭包里固化旧方案 */
@@ -127,7 +128,11 @@ async function refreshCtx(attempt = 0): Promise<void> {
     }
     const next =
       state.status === 'enabled' && state.site && state.scheme
-        ? { site: state.site, scheme: state.scheme }
+        ? {
+            site: state.site,
+            scheme: state.scheme,
+            showPasteTextPreview: Boolean(state.showPasteTextPreview),
+          }
         : null;
     if (JSON.stringify(ctx) === JSON.stringify(next)) return;
     ctx = next;
@@ -367,6 +372,7 @@ async function processPaste(
         if (releasePreview === release) releasePreview = undefined;
       };
       showPreview(original, res, {
+        showTextPreview: Boolean(current.showPasteTextPreview),
         onConfirm: (edited) => {
           void applyDesensitized(insertion, edited, original, current.scheme.id, isCurrent, scopeId)
             .catch(() => {
@@ -472,16 +478,26 @@ async function applyDesensitized(
   if (!scopeId || Object.keys(res.mapping).length) {
     void sendMessage({ type: 'RECORD_MAPPING', schemeId, mapping: res.mapping }).catch(() => {});
   }
-  if (outcome === 'inserted') {
-    const undo = insertion.getUndo();
-    showToast(
-      t.content.toastDesensitized(res.hitCount ?? res.hits.length),
-      undo
-        ? { variant: 'success', onUndo: undo.undo, onDismiss: undo.dispose }
-        : { variant: 'success' },
-    );
+  if (outcome === 'inserted' || outcome === 'copied') {
+    if (outcome === 'inserted') {
+      const undo = insertion.getUndo();
+      showToast(
+        t.content.toastDesensitized(res.hitCount ?? res.hits.length),
+        undo
+          ? { variant: 'success', onUndo: undo.undo, onDismiss: undo.dispose }
+          : { variant: 'success' },
+      );
+    }
     void sendMessage({ type: 'INCREMENT_COUNT' }).catch(() => {});
-  } else if (outcome === 'copied') {
-    void sendMessage({ type: 'INCREMENT_COUNT' }).catch(() => {});
+    const ruleHitCounts: Record<string, number> = {};
+    for (const hit of res.hits) {
+      ruleHitCounts[hit.ruleId] = (ruleHitCounts[hit.ruleId] ?? 0) + 1;
+    }
+    void sendMessage({
+      type: 'RECORD_STATS',
+      schemeId,
+      site: location.hostname,
+      ruleHitCounts,
+    }).catch(() => {});
   }
 }

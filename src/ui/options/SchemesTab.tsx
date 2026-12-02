@@ -6,15 +6,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { applyRuleModeChange } from '../../core/engine';
 import { genId } from '../../core/presets';
-import type { Rule, RuleType, Scheme } from '../../core/types';
+import type { Rule, Scheme } from '../../core/types';
 import { ensureSeeded, getSchemes, getSettings, saveSchemes, updateSettings } from '../../storage';
 import { t } from '../../i18n';
 import Toggle from '../Toggle';
 import RuleCard, { RULE_ROW_COLS } from './RuleCard';
-import AddRuleModal from './AddRuleModal';
+import AddRuleModal, { type ModalRuleKind } from './AddRuleModal';
 
-type RuleFilter = 'all' | RuleType | 'enabled' | 'disabled';
-type RuleModalState = { mode: 'add'; initialType: RuleType } | { mode: 'edit'; rule: Rule } | null;
+type RuleFilter = 'all' | ModalRuleKind | 'enabled' | 'disabled';
+type RuleModalState =
+  { mode: 'add'; initialType: ModalRuleKind } | { mode: 'edit'; rule: Rule } | null;
 
 export default function SchemesTab() {
   const [schemes, setSchemes] = useState<Scheme[]>([]);
@@ -93,6 +94,10 @@ export default function SchemesTab() {
             return rule.enabled;
           case 'disabled':
             return !rule.enabled;
+          case 'quickWord':
+            return Boolean(rule.quickWord);
+          case 'keyword':
+            return rule.type === 'keyword' && !rule.quickWord;
           default:
             return rule.type === filter;
         }
@@ -103,9 +108,10 @@ export default function SchemesTab() {
     const rules = selected?.rules ?? [];
     return {
       all: rules.length,
-      keyword: rules.filter((r) => r.type === 'keyword').length,
+      keyword: rules.filter((r) => r.type === 'keyword' && !r.quickWord).length,
       regex: rules.filter((r) => r.type === 'regex').length,
       builtin: rules.filter((r) => r.type === 'builtin').length,
+      quickWord: rules.filter((r) => Boolean(r.quickWord)).length,
       enabled: rules.filter((r) => r.enabled).length,
       disabled: rules.filter((r) => !r.enabled).length,
     };
@@ -252,6 +258,7 @@ export default function SchemesTab() {
     { id: 'keyword', label: t.options.ruleTypeKeyword, count: counts.keyword },
     { id: 'regex', label: t.options.ruleTypeRegex, count: counts.regex },
     { id: 'builtin', label: t.options.ruleTypeBuiltin, count: counts.builtin },
+    { id: 'quickWord', label: t.options.ruleTypeQuickWord, count: counts.quickWord },
     { id: 'enabled', label: t.options.filterEnabled, count: counts.enabled },
     { id: 'disabled', label: t.options.filterDisabled, count: counts.disabled },
   ];
@@ -370,6 +377,14 @@ export default function SchemesTab() {
                 onClick={() => setModal({ mode: 'add', initialType: 'builtin' })}
               >
                 {t.options.addBuiltin}
+              </button>
+              <button
+                type="button"
+                data-testid="add-quick-word-btn"
+                className="rounded-md bg-black px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
+                onClick={() => setModal({ mode: 'add', initialType: 'quickWord' })}
+              >
+                {t.options.addQuickWord}
               </button>
               <span className="ml-auto text-[11px] text-[var(--vesper-text-dim)]">
                 {t.options.dragToSort}

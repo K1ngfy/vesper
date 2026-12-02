@@ -40,9 +40,12 @@ function validateRegexSyntax(pattern: string, rawFlags?: string): string | null 
 
 export default function RuleForm({ rule, onChange, showTest = true, nameError }: Props) {
   const [sample, setSample] = useState('');
+  const [sampleEdited, setSampleEdited] = useState(false);
   const [testRes, setTestRes] = useState<DesensitizeResult | null>(null);
   const [testErr, setTestErr] = useState('');
   const [testing, setTesting] = useState(false);
+
+  const effectiveSample = rule.quickWord && !sampleEdited ? rule.pattern : sample;
 
   const detector =
     rule.type === 'builtin' ? DETECTOR_LIST.find((d) => d.id === rule.pattern) : undefined;
@@ -58,7 +61,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
   }
 
   useEffect(() => {
-    if (!showTest || !sample) {
+    if (!showTest || !effectiveSample) {
       setTestRes(null);
       setTestErr('');
       setTesting(false);
@@ -86,7 +89,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
     const timer = setTimeout(async () => {
       try {
         job = startEngineJob(
-          sample,
+          effectiveSample,
           {
             id: 'sample',
             name: 'sample',
@@ -120,7 +123,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
       clearTimeout(timer);
       job?.cancel();
     };
-  }, [showTest, sample, rule, needsPattern]);
+  }, [showTest, effectiveSample, rule, needsPattern]);
 
   const highlightedPreview = useMemo(() => {
     if (!testRes) return null;
@@ -146,174 +149,207 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
 
   return (
     <div className="space-y-4 text-sm">
-      {/* 行1：名称 + 匹配源 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-            {t.options.ruleFieldName}
-            <span className="ml-0.5 text-red-600" aria-hidden="true">
-              *
+      {rule.quickWord ? (
+        <div className="space-y-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
+              {t.options.ruleTypeQuickWord}
+              <span className="ml-0.5 text-red-600" aria-hidden="true">
+                *
+              </span>
             </span>
-          </span>
-          <input
-            required
-            aria-required="true"
-            aria-invalid={Boolean(nameError)}
-            className={`w-full rounded-md border bg-white px-2.5 py-1.5 text-xs outline-none ${
-              nameError
-                ? 'border-red-500 focus:border-red-600'
-                : 'border-[var(--vesper-border)] focus:border-black'
-            }`}
-            value={rule.name}
-            onChange={(e) => update({ name: e.target.value })}
-            placeholder={t.options.ruleNamePlaceholder}
-          />
-          {nameError && <span className="mt-1 block text-[11px] text-red-600">{nameError}</span>}
-        </label>
-
-        <label className="block sm:col-span-2">
-          <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-            {rule.type === 'builtin' ? t.options.ruleFieldDetector : t.options.ruleFieldPattern}
-          </span>
-          {rule.type === 'builtin' ? (
-            <select
-              className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-black"
-              value={rule.pattern}
-              onChange={(e) => {
-                const det = DETECTOR_LIST.find((d) => d.id === e.target.value)!;
-                const shouldSyncName = !rule.name.trim() || rule.name === detector?.name;
-                const shouldSyncReplacement =
-                  !rule.replacement.trim() || rule.replacement === detector?.defaultReplacement;
-                update({
-                  pattern: det.id,
-                  ...(shouldSyncReplacement ? { replacement: det.defaultReplacement } : {}),
-                  ...(shouldSyncName ? { name: det.name } : {}),
-                });
-              }}
-            >
-              {DETECTOR_LIST.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          ) : (
             <input
+              autoFocus
+              required
+              aria-required="true"
+              data-testid="quick-word-input"
               className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-black"
               value={rule.pattern}
-              onChange={(e) => update({ pattern: e.target.value })}
-              placeholder={
-                rule.type === 'keyword' ? t.options.keywordPlaceholder : t.options.regexPlaceholder
-              }
+              onChange={(e) => {
+                const keyword = e.target.value;
+                update({ pattern: keyword, name: keyword.trim() });
+              }}
+              placeholder={t.options.quickWordPlaceholder}
             />
-          )}
-        </label>
-      </div>
-
-      {/* 行2：替换方式 + 替换文本 / 掩码设置 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-            {t.options.ruleFieldMode}
-          </span>
-          <select
-            className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-black"
-            value={rule.mode}
-            onChange={(e) => {
-              const nextMode = e.target.value as Rule['mode'];
-              const numberedDefault = detector?.defaultReplacement ?? '[MASKED_n]';
-              const fixedDefault = numberedDefault.replace(/_n(?=\]|$)/, '');
-              let replacement = rule.replacement;
-              if (nextMode === 'fixed' && replacement === numberedDefault) {
-                replacement = fixedDefault;
-              } else if (nextMode === 'numbered' && replacement === fixedDefault) {
-                replacement = numberedDefault;
-              }
-              update({ mode: nextMode, replacement });
-            }}
-          >
-            <option value="fixed">{t.options.modeFixed}</option>
-            <option value="numbered">{t.options.modeNumbered}</option>
-            <option value="mask">{t.options.modeMask}</option>
-            <option value="stable">{t.options.modeStable}</option>
-          </select>
-        </label>
-
-        <div className="sm:col-span-2">
-          <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-            {rule.mode === 'stable'
-              ? t.options.modeStable
-              : rule.mode === 'mask'
-                ? t.options.ruleFieldMask
-                : t.options.ruleFieldReplacement}
-          </span>
-          {rule.mode === 'stable' ? (
-            <p className="text-xs text-[var(--vesper-text-dim)]">{t.options.stableRuleHint}</p>
-          ) : rule.mode !== 'mask' ? (
-            <>
-              <input
-                className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-black"
-                value={rule.replacement}
-                onChange={(e) => update({ replacement: e.target.value })}
-                placeholder={t.options.replacementPlaceholder}
-              />
-              {showNumberedHint && (
-                <p className="mt-1 text-[11px] text-[var(--vesper-text-dim)]">
-                  {t.options.numberedSlotHint}
-                </p>
-              )}
-            </>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--vesper-border)] bg-neutral-50/70 px-2.5 py-1.5 text-xs text-[var(--vesper-text-dim)]">
-              <label className="flex items-center gap-1.5">
-                {t.options.maskHead}
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="w-14 rounded border border-[var(--vesper-border)] bg-white px-1.5 py-0.5 text-black outline-none focus:border-black"
-                  value={rule.maskKeep?.head ?? 1}
-                  onChange={(e) =>
-                    update({
-                      maskKeep: {
-                        head: parseMaskKeep(e.target.value),
-                        tail: rule.maskKeep?.tail ?? 1,
-                      },
-                    })
-                  }
-                />
-              </label>
-              <label className="flex items-center gap-1.5">
-                {t.options.maskTail}
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="w-14 rounded border border-[var(--vesper-border)] bg-white px-1.5 py-0.5 text-black outline-none focus:border-black"
-                  value={rule.maskKeep?.tail ?? 1}
-                  onChange={(e) =>
-                    update({
-                      maskKeep: {
-                        head: rule.maskKeep?.head ?? 1,
-                        tail: parseMaskKeep(e.target.value),
-                      },
-                    })
-                  }
-                />
-              </label>
-              <label className="ml-1 flex items-center gap-1.5 text-black">
-                <input
-                  type="checkbox"
-                  className="accent-black"
-                  checked={rule.maskKeepDomain ?? false}
-                  onChange={(e) => update({ maskKeepDomain: e.target.checked })}
-                />
-                {t.options.maskKeepDomain}
-              </label>
-            </div>
-          )}
+          </label>
+          <p className="text-[11px] text-[var(--vesper-text-dim)]">{t.options.quickWordHint}</p>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* 行1：名称 + 匹配源 */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
+                {t.options.ruleFieldName}
+                <span className="ml-0.5 text-red-600" aria-hidden="true">
+                  *
+                </span>
+              </span>
+              <input
+                required
+                aria-required="true"
+                aria-invalid={Boolean(nameError)}
+                className={`w-full rounded-md border bg-white px-2.5 py-1.5 text-xs outline-none ${
+                  nameError
+                    ? 'border-red-500 focus:border-red-600'
+                    : 'border-[var(--vesper-border)] focus:border-black'
+                }`}
+                value={rule.name}
+                onChange={(e) => update({ name: e.target.value })}
+                placeholder={t.options.ruleNamePlaceholder}
+              />
+              {nameError && (
+                <span className="mt-1 block text-[11px] text-red-600">{nameError}</span>
+              )}
+            </label>
+
+            <label className="block sm:col-span-2">
+              <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
+                {rule.type === 'builtin' ? t.options.ruleFieldDetector : t.options.ruleFieldPattern}
+              </span>
+              {rule.type === 'builtin' ? (
+                <select
+                  className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-black"
+                  value={rule.pattern}
+                  onChange={(e) => {
+                    const det = DETECTOR_LIST.find((d) => d.id === e.target.value)!;
+                    const shouldSyncName = !rule.name.trim() || rule.name === detector?.name;
+                    const shouldSyncReplacement =
+                      !rule.replacement.trim() || rule.replacement === detector?.defaultReplacement;
+                    update({
+                      pattern: det.id,
+                      ...(shouldSyncReplacement ? { replacement: det.defaultReplacement } : {}),
+                      ...(shouldSyncName ? { name: det.name } : {}),
+                    });
+                  }}
+                >
+                  {DETECTOR_LIST.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-black"
+                  value={rule.pattern}
+                  onChange={(e) => update({ pattern: e.target.value })}
+                  placeholder={
+                    rule.type === 'keyword'
+                      ? t.options.keywordPlaceholder
+                      : t.options.regexPlaceholder
+                  }
+                />
+              )}
+            </label>
+          </div>
+
+          {/* 行2：替换方式 + 替换文本 / 掩码设置 */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
+                {t.options.ruleFieldMode}
+              </span>
+              <select
+                className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-black"
+                value={rule.mode}
+                onChange={(e) => {
+                  const nextMode = e.target.value as Rule['mode'];
+                  const numberedDefault = detector?.defaultReplacement ?? '[MASKED_n]';
+                  const fixedDefault = numberedDefault.replace(/_n(?=\]|$)/, '');
+                  let replacement = rule.replacement;
+                  if (nextMode === 'fixed' && replacement === numberedDefault) {
+                    replacement = fixedDefault;
+                  } else if (nextMode === 'numbered' && replacement === fixedDefault) {
+                    replacement = numberedDefault;
+                  }
+                  update({ mode: nextMode, replacement });
+                }}
+              >
+                <option value="fixed">{t.options.modeFixed}</option>
+                <option value="numbered">{t.options.modeNumbered}</option>
+                <option value="mask">{t.options.modeMask}</option>
+                <option value="stable">{t.options.modeStable}</option>
+              </select>
+            </label>
+
+            <div className="sm:col-span-2">
+              <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
+                {rule.mode === 'stable'
+                  ? t.options.modeStable
+                  : rule.mode === 'mask'
+                    ? t.options.ruleFieldMask
+                    : t.options.ruleFieldReplacement}
+              </span>
+              {rule.mode === 'stable' ? (
+                <p className="text-xs text-[var(--vesper-text-dim)]">{t.options.stableRuleHint}</p>
+              ) : rule.mode !== 'mask' ? (
+                <>
+                  <input
+                    className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-black"
+                    value={rule.replacement}
+                    onChange={(e) => update({ replacement: e.target.value })}
+                    placeholder={t.options.replacementPlaceholder}
+                  />
+                  {showNumberedHint && (
+                    <p className="mt-1 text-[11px] text-[var(--vesper-text-dim)]">
+                      {t.options.numberedSlotHint}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--vesper-border)] bg-neutral-50/70 px-2.5 py-1.5 text-xs text-[var(--vesper-text-dim)]">
+                  <label className="flex items-center gap-1.5">
+                    {t.options.maskHead}
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      className="w-14 rounded border border-[var(--vesper-border)] bg-white px-1.5 py-0.5 text-black outline-none focus:border-black"
+                      value={rule.maskKeep?.head ?? 1}
+                      onChange={(e) =>
+                        update({
+                          maskKeep: {
+                            head: parseMaskKeep(e.target.value),
+                            tail: rule.maskKeep?.tail ?? 1,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    {t.options.maskTail}
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      className="w-14 rounded border border-[var(--vesper-border)] bg-white px-1.5 py-0.5 text-black outline-none focus:border-black"
+                      value={rule.maskKeep?.tail ?? 1}
+                      onChange={(e) =>
+                        update({
+                          maskKeep: {
+                            head: rule.maskKeep?.head ?? 1,
+                            tail: parseMaskKeep(e.target.value),
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="ml-1 flex items-center gap-1.5 text-black">
+                    <input
+                      type="checkbox"
+                      className="accent-black"
+                      checked={rule.maskKeepDomain ?? false}
+                      onChange={(e) => update({ maskKeepDomain: e.target.checked })}
+                    />
+                    {t.options.maskKeepDomain}
+                  </label>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* 行3：类型相关选项与说明 */}
       {rule.type === 'builtin' && detector && (
@@ -368,7 +404,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                 <span className="text-[var(--vesper-text-dim)]">{t.options.ruleTestRunning}</span>
               ) : testErr ? (
                 <span className="font-medium text-red-600">⚠ {testErr}</span>
-              ) : sample && testRes ? (
+              ) : effectiveSample && testRes ? (
                 testRes.hits.length > 0 ? (
                   <span className="rounded-full bg-black px-2 py-0.5 text-[11px] font-medium text-white">
                     {t.options.ruleTestHits(testRes.hits.length)}
@@ -392,8 +428,11 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                 rows={5}
                 className="min-h-[128px] w-full resize-y rounded-md border border-[var(--vesper-border)] bg-white p-2.5 font-mono text-xs leading-5 outline-none focus:border-black"
                 placeholder={t.options.ruleTestPlaceholder}
-                value={sample}
-                onChange={(e) => setSample(e.target.value)}
+                value={effectiveSample}
+                onChange={(e) => {
+                  setSampleEdited(true);
+                  setSample(e.target.value);
+                }}
                 spellCheck={false}
               />
             </label>
@@ -406,7 +445,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                 data-testid="rule-test-output"
                 className="min-h-[128px] max-h-[240px] flex-1 overflow-auto whitespace-pre-wrap break-all rounded-md border border-[var(--vesper-border)] bg-white p-2.5 font-mono text-xs leading-5"
               >
-                {!sample ? (
+                {!effectiveSample ? (
                   <span className="font-sans text-[var(--vesper-text-dim)]">
                     {t.options.ruleTestOutputPlaceholder}
                   </span>

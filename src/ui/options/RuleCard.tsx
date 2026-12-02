@@ -10,7 +10,7 @@ import Toggle from '../Toggle';
 
 /** 规则列表网格列宽：顺序 / 类型 / 名称 / 匹配与替换 / 替换方式 / 状态 / 操作 */
 export const RULE_ROW_COLS =
-  'grid-cols-[54px_56px_minmax(110px,0.85fr)_minmax(200px,2.1fr)_104px_54px_68px]';
+  'grid-cols-[54px_78px_minmax(110px,0.85fr)_minmax(200px,2.1fr)_104px_54px_68px]';
 
 interface Props {
   rule: Rule;
@@ -159,9 +159,11 @@ export default function RuleCard({
       {/* 类型徽标 */}
       <div>
         <span
-          className={`inline-block rounded border px-1.5 py-0.5 text-[11px] leading-tight ${TYPE_BADGE_CLS[rule.type]}`}
+          className={`inline-block rounded border px-1.5 py-0.5 text-[11px] leading-tight whitespace-nowrap ${
+            rule.quickWord ? 'border-black bg-black text-white' : TYPE_BADGE_CLS[rule.type]
+          }`}
         >
-          {TYPE_LABEL[rule.type]}
+          {rule.quickWord ? t.options.ruleTypeQuickWord : TYPE_LABEL[rule.type]}
         </span>
       </div>
 

@@ -25,6 +25,7 @@ import { t } from '../i18n';
 import { startEngineJob } from '../core/worker-job';
 import VesperLogo from './VesperLogo';
 import { RedactionReview, type ReviewSnapshot } from '../core/redaction-review';
+import { WORKBENCH_SITE_KEY } from '../core/stats';
 import AddRuleModal from './options/AddRuleModal';
 import { toggleLabel } from './review-controls';
 import { useRedactionGutter, type GutterSpan } from './redaction-gutter';
@@ -698,7 +699,19 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       const output = completed?.scopeId
         ? await commitStableResult(input, res, scheme.id, completed.scopeId)
         : res.output;
-      await copyText(output);
+      const ok = await copyText(output);
+      if (ok && res.hits.length > 0) {
+        const ruleHitCounts: Record<string, number> = {};
+        for (const hit of res.hits) {
+          ruleHitCounts[hit.ruleId] = (ruleHitCounts[hit.ruleId] ?? 0) + 1;
+        }
+        void sendMessage({
+          type: 'RECORD_STATS',
+          schemeId: scheme.id,
+          site: WORKBENCH_SITE_KEY,
+          ruleHitCounts,
+        }).catch(() => {});
+      }
     } catch {
       showNotice(t.workbench.scopeSaveFailed, 3000);
       setCompleted(null);
@@ -708,12 +721,14 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
     }
   }
 
-  async function copyText(text: string) {
+  async function copyText(text: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text);
       showNotice(t.common.copied, 1500);
+      return true;
     } catch {
       showNotice('复制失败', 2000);
+      return false;
     }
   }
 

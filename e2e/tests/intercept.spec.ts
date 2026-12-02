@@ -226,7 +226,7 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
   test('长预览只滚动列表，命中统计和按钮保持在原位', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 600 });
     await setup(page, 'preview');
-    const original = '星辰科技 '.repeat(60).trim();
+    const original = Array.from({ length: 60 }, (_, i) => `u${i + 1}@x.com`).join(' ');
     await pasteInto(page, '#ta', original);
     const dialog = page.getByRole('dialog', { name: '粘贴预览' });
     const footerItems = ['取消', '粘贴原文', '脱敏粘贴'].map((name) =>
@@ -251,7 +251,9 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     await expect(dialog.getByText(/检测到 60 处/)).toBeVisible();
     await page.keyboard.press('Enter');
     await footerItems[2]!.click();
-    await expect(page.locator('#ta')).toHaveValue('公司A '.repeat(59) + '星辰科技');
+    const expected =
+      Array.from({ length: 59 }, (_, i) => `[EMAIL_${i + 1}]`).join(' ') + ' u60@x.com';
+    await expect(page.locator('#ta')).toHaveValue(expected);
   });
 
   test('无命中：完全放行，无 Toast 无弹窗', async ({ page }) => {
@@ -441,10 +443,10 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     const dialog = page.getByRole('dialog', { name: '粘贴预览' });
     await expect(dialog.getByText(/检测到 5 处敏感信息/)).toBeVisible();
 
-    // 闭源 Shadow Tree 内仅 2 个规则标签 + .review-rows 容器(tabIndex=0) + 5 条生效行（无未脱敏的幽灵 Test2 行）：
-    // 从「取消」倒退 8 次 Shift+Tab 恰好落到第一个标签 Test1 上。
+    // 闭源 Shadow Tree 内合并同值重复项后仅 2 个规则标签 + .review-rows 容器(tabIndex=0) + 2 个分组行（无未脱敏的幽灵 Test2 行）：
+    // 从「取消」倒退 5 次 Shift+Tab 恰好落到第一个标签 Test1 上。
     await dialog.getByRole('button', { name: '取消', exact: true }).focus();
-    for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+Tab');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
 
     // 取消 Test1 后，被覆盖的 3 处 Test2 自动接替脱敏，总脱敏数仍为 5 处。

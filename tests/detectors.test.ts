@@ -207,6 +207,113 @@ const CASES: Record<string, { positive: string[]; negative: string[] }> = {
       '"token": "***"',
     ],
   },
+  public_ipv4: {
+    positive: ['出口 IP 为 8.8.8.8', '访问来源 1.1.1.1 和外网'],
+    negative: ['内网 10.0.0.1', '本地 127.0.0.1', '局域网 192.168.1.10', 'CGNAT 100.64.1.2'],
+  },
+  ipv6: {
+    positive: [
+      '节点 2001:0db8:85a3:0000:0000:8a2e:0370:7334',
+      '地址 fe80::1ff:fe23:4567:890a',
+      '服务 2400:3200::1',
+    ],
+    negative: ['回环 ::1', '全零 ::', '时间 12:34:56', 'MAC aa:bb:cc:dd:ee:ff'],
+  },
+  mac_address: {
+    positive: ['网卡 00:1A:2B:3C:4D:5E', '设备 aa-bb-cc-dd-ee-ff'],
+    negative: ['全零 00:00:00:00:00:00', '广播 FF:FF:FF:FF:FF:FF', '混用 aa:bb-cc:dd:ee:ff'],
+  },
+  home_username: {
+    positive: [
+      '路径 /Users/alice.chen/project/app.ts',
+      '日志 /home/devuser/.config/app',
+      'Windows C:\\Users\\bob_wang\\Desktop\\a.txt',
+      'dev@ubuntu:/Users/steve.jobs$ cd ~',
+    ],
+    negative: ['共享目录 /Users/Shared/data', '系统 /home/root/bin', '普通路径 /var/log/app'],
+  },
+  cloud_bucket: {
+    positive: [
+      '备份到 s3://acme-prod-logs/2026/a.log',
+      '读取 gs://my-data-lake-01/export.csv',
+      '地址 https://corp-assets.s3.us-east-1.amazonaws.com/a.png',
+      '阿里云 https://internal-files.oss-cn-hangzhou.aliyuncs.com/k',
+      '腾讯云 https://backup-01.cos.ap-shanghai.myqcloud.com/db',
+    ],
+    negative: ['普通链接 https://example.com/s3/foo', 'IP https://1.2.3.4/bucket'],
+  },
+  iban: {
+    positive: ['收款账户 DE89 3704 0044 0532 0130 00', 'GB29NWBK60161331926819'],
+    negative: ['校验失败 DE00 3704 0044 0532 0130 00', '太短 DE8912345'],
+  },
+  us_ssn: {
+    positive: [
+      'SSN: 123-45-6789',
+      '编号 456-78-9012',
+      'SSN: 123456789',
+      'Social Security Number: 123 45 6789',
+    ],
+    negative: ['非法区段 000-12-3456', '保留号 666-12-3456', '非法组 123-00-4567'],
+  },
+  user_host: {
+    positive: [
+      'dev@ubuntu:/Users/steve.jobs$ cd ~',
+      'alice@MacBook-Pro ~',
+      'ssh ops@prod-db-01',
+      'scp -P 2222 admin@gateway.internal:/tmp/a .',
+    ],
+    negative: ['联系 alice@example.com 获取帮助', '纯文本 123@host:80'],
+  },
+  cloud_dev_token: {
+    positive: [
+      'stripe sk_live_' + 'A1b2C3d4E5f6G7h8I9j0K1',
+      'hf_' + 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6',
+      'npm_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8',
+      'cfut_' + 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1',
+      'ark-9a8b7c6d5e4f3g2h1i0j',
+    ],
+    negative: ['sk_test_1234567890', 'hf_short', '普通文本 npm_install'],
+  },
+  cookie_auth: {
+    positive: [
+      'Cookie: session_id=abc123456789; theme=dark',
+      'X-Auth-Key: 9f8e7d6c5b4a3210fedcba',
+      'Authorization: Basic dXNlcjpwYXNzMTIz',
+    ],
+    negative: ['Authorization: Bearer abc123456', '今天吃了 cookie 很好吃'],
+  },
+  cjk_secret: {
+    positive: ['登录密码：MyS3cret!99', '密钥：a1b2c3d4e5f6', '数据库密码=db_pass_2026'],
+    negative: ['密码：***', '密码：placeholder', '密码：123'],
+  },
+  passport: {
+    positive: ['护照号：E12345678', 'Passport No: G98765432'],
+    negative: ['订单号：E12345678', '护照号：ABCDEF'],
+  },
+  birthday: {
+    positive: ['生日：1995-08-16', '出生日期: 1990年12月5日', 'DOB: 07/21/1988'],
+    negative: ['日志时间 2026-12-02', '生日：1995-02-30'],
+  },
+  device_serial: {
+    positive: ['序列号：C02Z91ABCD12', 'S/N: SN-98A7B6C5D4'],
+    negative: ['序列号：12345678', '序列号：ABCDEFGH', '普通编号 C02Z91ABCD12'],
+  },
+  crypto_key: {
+    positive: [
+      'suiprivkey1' + 'q'.repeat(55),
+      'nsec1' + 'a'.repeat(58),
+      'AGE-SECRET-KEY-1' + 'A'.repeat(58),
+      'private_key: 0x' + 'a1b2c3d4'.repeat(8),
+    ],
+    negative: ['0x123456', '普通 commit ' + 'a1b2c3d4'.repeat(8)],
+  },
+  seed_phrase: {
+    positive: [
+      '助记词：abandon ability able about above absent absorb abstract absurd abuse access accident',
+      'seed phrase: ' + Array(12).fill('apple').join(' '),
+    ],
+    negative: ['普通英文句子 one two three four five six seven eight nine ten eleven twelve'],
+  },
 };
 
 describe('内置检测器（每器 2 正例 2 反例）', () => {

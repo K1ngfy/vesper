@@ -33,6 +33,7 @@ export const reviewStyles = `
   .review-choice:hover:not(:disabled)[aria-checked="false"] .review-check { border-color: #6b7280; }
   .review-choice:hover:not(:disabled)[aria-checked="true"] .review-check { background: #15803d; border-color: #15803d; }
   .review-row mark { background: #f3f4f6; color: #111; border-radius: 3px; padding: 0 3px; }
+  .review-count { margin-left: 6px; font-size: 11px; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .review-row del, .review-diff > span { color: #6b7280; }
   .review-row:hover:not(:disabled), .review-pages button:hover:not(:disabled) { background: #f3f4f6; }
   .review-row:focus-visible, .review-tag:focus-visible, .review-pages button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
@@ -195,31 +196,47 @@ export function mountReviewControls(
     );
 
     const ruleNames = new Map(review.visibleRules.map((rule) => [rule.id, rule.name]));
-    const pageCount = Math.max(1, Math.ceil(review.visibleEntries.length / REVIEW_PAGE_SIZE));
+    const visibleEntries = review.visibleEntries;
+    const groups: { key: string; ids: number[]; hit: (typeof visibleEntries)[number]['hit'] }[] =
+      [];
+    const groupIndex = new Map<string, number>();
+    for (const { id, hit } of visibleEntries) {
+      const key = `${hit.ruleId}\0${hit.original}\0${hit.replaced}`;
+      const existing = groupIndex.get(key);
+      if (existing !== undefined) {
+        groups[existing]!.ids.push(id);
+      } else {
+        groupIndex.set(key, groups.length);
+        groups.push({ key, ids: [id], hit });
+      }
+    }
+    const pageCount = Math.max(1, Math.ceil(groups.length / REVIEW_PAGE_SIZE));
     page = Math.min(page, pageCount - 1);
     const scroll = rows.scrollTop;
-    const visible = review.visibleEntries.slice(
-      page * REVIEW_PAGE_SIZE,
-      (page + 1) * REVIEW_PAGE_SIZE,
-    );
+    const visible = groups.slice(page * REVIEW_PAGE_SIZE, (page + 1) * REVIEW_PAGE_SIZE);
     let focusRow: HTMLButtonElement | undefined;
     rows.replaceChildren(
-      ...visible.map(({ id, hit }) => {
-        const active = review.active.get(id);
-        const enabled = !review.disabledEntries.has(id) && !review.disabledRules.has(hit.ruleId);
+      ...visible.map(({ ids, hit }) => {
+        const primaryId = ids[0]!;
+        const active = ids.map((id) => review.active.get(id)).find(Boolean);
+        const ruleDisabled = review.disabledRules.has(hit.ruleId);
+        const enabled = !ruleDisabled && ids.some((id) => !review.disabledEntries.has(id));
         const ruleName =
           hit.ruleName?.trim() ||
           ruleNames.get(hit.ruleId) ||
           allRuleNames.get(hit.ruleId) ||
           t.options.ruleUnnamed;
         const row = button(toggleLabel(enabled, ruleName), () => {
-          review.toggleEntry(id);
+          for (const id of ids) {
+            const entryEnabled = !review.disabledEntries.has(id);
+            if (entryEnabled === enabled) review.toggleEntry(id);
+          }
           refresh();
           onChange();
         });
         row.className = 'review-row review-choice';
-        row.dataset.entry = String(id);
-        row.disabled = review.disabledRules.has(hit.ruleId);
+        row.dataset.entry = String(primaryId);
+        row.disabled = ruleDisabled;
         row.setAttribute('role', 'checkbox');
         row.setAttribute('aria-checked', String(enabled));
 
@@ -237,6 +254,12 @@ export function mountReviewControls(
           mark.textContent = active.map((part) => part.replaced || '∅').join(' · ');
           diff.append(' → ', mark);
         }
+        if (ids.length > 1) {
+          const count = document.createElement('span');
+          count.className = 'review-count';
+          count.textContent = `×${ids.length}`;
+          diff.append(count);
+        }
 
         row.append(rule, diff, createCheckCircle());
         if (row.dataset.entry === focusEntryId) focusRow = row;
@@ -248,7 +271,10 @@ export function mountReviewControls(
     rows.scrollTop = scroll;
     prev.disabled = page === 0;
     next.disabled = page + 1 === pageCount;
-    status.textContent = `共 ${review.visibleEntries.length} 条 · ${page + 1} / ${pageCount}`;
+    status.textContent =
+      groups.length === visibleEntries.length
+        ? `共 ${visibleEntries.length} 条 · ${page + 1} / ${pageCount}`
+        : `共 ${groups.length} 项（${visibleEntries.length} 处）· ${page + 1} / ${pageCount}`;
   }
 
   refresh();

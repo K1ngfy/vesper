@@ -28,6 +28,7 @@ import {
   hostToOrigins,
   incrementDailyCount,
   pushMapping,
+  recordStats,
   saveUpdateState,
   stableVault,
   UPDATE_STATE_KEY,
@@ -38,6 +39,7 @@ import type { PendingRestore, SiteStateResponse, VaultMessage } from '@/src/mess
 import type { ScopeOwner } from '@/src/storage/stable-vault';
 import { hasStableRules, stableMarkerCandidates, tokenKind } from '@/src/core/tokenization';
 import { genId } from '@/src/core/presets';
+import { resolveRuleStatsKey } from '@/src/core/stats';
 import { restore } from '@/src/core/restore';
 import {
   GITHUB_LATEST_API_URL,
@@ -542,6 +544,7 @@ async function getSiteState(
         mode: settings?.globalMode ?? 'preview',
       },
       scheme,
+      showPasteTextPreview: Boolean(settings?.showPasteTextPreview),
     } satisfies SiteStateResponse;
   }
 
@@ -579,7 +582,12 @@ async function getSiteState(
       })
       .catch(() => {});
   }
-  return { status: 'enabled', site, scheme } satisfies SiteStateResponse;
+  return {
+    status: 'enabled',
+    site,
+    scheme,
+    showPasteTextPreview: Boolean(settings?.showPasteTextPreview),
+  } satisfies SiteStateResponse;
 }
 
 /**
@@ -975,6 +983,20 @@ export default defineBackground(() => {
             mapping: msg.mapping,
           });
           return;
+        case 'RECORD_STATS': {
+          if (!(await getSettings())?.enableStats) return;
+          const scheme = (await getSchemes()).find((s) => s.id === msg.schemeId);
+          const ruleMap = new Map(scheme?.rules.map((r) => [r.id, r]) ?? []);
+          const ruleHits: Record<string, number> = {};
+          for (const [ruleId, rawCount] of Object.entries(msg.ruleHitCounts)) {
+            const count = Number(rawCount);
+            if (!Number.isFinite(count) || count <= 0) continue;
+            const key = resolveRuleStatsKey(ruleMap.get(ruleId));
+            ruleHits[key] = (ruleHits[key] ?? 0) + count;
+          }
+          await recordStats({ site: msg.site, ruleHits });
+          return;
+        }
         case 'REFRESH_SITE_REGISTRATIONS':
           await syncContentScriptRegistrations();
           return;

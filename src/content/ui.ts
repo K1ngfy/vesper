@@ -225,6 +225,48 @@ export interface PreviewActions {
   onConfirm: (result: DesensitizeResult) => void;
   onPasteOriginal: () => void;
   onCancel: () => void;
+  /** 是否显示可折叠的「脱敏结果 / 原文」对照预览框（由设置控制，默认关） */
+  showTextPreview?: boolean;
+}
+
+const PREVIEW_CHAR_LIMIT = 4096;
+const AUTO_EXPAND_MAX_CHARS = 300;
+const AUTO_EXPAND_MAX_LINES = 4;
+
+function appendHighlightedText(
+  container: HTMLElement,
+  text: string,
+  spans: { start: number; end: number; title: string }[],
+  markClass: string,
+): void {
+  container.textContent = '';
+  const limit = Math.min(text.length, PREVIEW_CHAR_LIMIT);
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start >= limit) break;
+    const start = Math.max(cursor, span.start);
+    const end = Math.min(limit, span.end);
+    if (start > cursor) {
+      container.appendChild(document.createTextNode(text.slice(cursor, start)));
+    }
+    if (end > start) {
+      const mark = document.createElement('mark');
+      mark.className = markClass;
+      mark.title = span.title;
+      mark.textContent = text.slice(start, end);
+      container.appendChild(mark);
+      cursor = end;
+    }
+  }
+  if (cursor < limit) {
+    container.appendChild(document.createTextNode(text.slice(cursor, limit)));
+  }
+  if (text.length > PREVIEW_CHAR_LIMIT) {
+    const note = document.createElement('div');
+    note.className = 'pv-truncated';
+    note.textContent = t.content.previewTruncated(Math.round(PREVIEW_CHAR_LIMIT / 1024));
+    container.appendChild(note);
+  }
 }
 
 /** 预览弹窗：命中 diff（原文删除线 / 结果高亮）+ 三个操作按钮 */
@@ -249,15 +291,16 @@ export function showPreview(
   const hint = document.createElement('span');
   hint.className = 'hint';
   hint.setAttribute('aria-live', 'polite');
+  let renderTextPreview: (() => void) | undefined;
   const updateHint = () => {
     hint.textContent =
       review.result === res
         ? t.content.previewHint(review.active.size)
         : `已脱敏 ${review.active.size} 处`;
+    renderTextPreview?.();
   };
   updateHint();
   title.appendChild(hint);
-  dialog.appendChild(title);
 
   const rows = document.createElement('div');
   rows.className = 'rows';
@@ -269,11 +312,114 @@ export function showPreview(
   sheet.replaceSync(`
     .review-controls { min-height: 0; display: flex; flex-direction: column; user-select: none; }
     .review-rows { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+    .pv-box { flex: none; margin-top: 10px; border: 1px solid #e5e5e5; border-radius: 6px; background: #fafafa; overflow: hidden; }
+    .pv-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 12px; color: #525252; user-select: none; }
+    .pv-head-left { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; background: none; border: none; padding: 0; font: inherit; color: inherit; }
+    .pv-head-left:hover { color: #111111; }
+    .pv-tabs { display: inline-flex; align-items: center; gap: 4px; }
+    .pv-tab { border: 1px solid #d4d4d4; border-radius: 4px; background: #ffffff; color: #525252; padding: 2px 7px; font-size: 11px; cursor: pointer; }
+    .pv-tab[aria-pressed="true"] { border-color: #111111; background: #111111; color: #ffffff; }
+    .pv-body { border-top: 1px solid #e5e5e5; background: #ffffff; padding: 8px 10px; max-height: 180px; overflow: auto; overscroll-behavior: contain; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: #111111; }
+    .pv-body.compact { max-height: 68px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); cursor: pointer; }
+    .pv-mark-redacted { background: #dbeafe; color: #1e3a8a; border-radius: 3px; padding: 0 2px; }
+    .pv-mark-original { background: #fee2e2; color: #991b1b; border-radius: 3px; padding: 0 2px; }
+    .pv-truncated { margin-top: 6px; font-size: 11px; color: #6b7280; font-family: -apple-system, "PingFang SC", sans-serif; }
   `);
   details.adoptedStyleSheets = [sheet];
   details.append(controls);
   mountReviewControls(controls, review, updateHint);
-  dialog.append(rows);
+
+  if (actions.showTextPreview) {
+    const lineCount = original.split('\n').length;
+    const isLong = original.length > AUTO_EXPAND_MAX_CHARS || lineCount > AUTO_EXPAND_MAX_LINES;
+    let expanded = !isLong;
+    let mode: 'redacted' | 'original' = 'redacted';
+
+    const box = document.createElement('div');
+    box.className = 'pv-box';
+
+    const head = document.createElement('div');
+    head.className = 'pv-head';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pv-head-left';
+
+    const tabs = document.createElement('div');
+    tabs.className = 'pv-tabs';
+
+    const redactedTab = document.createElement('button');
+    redactedTab.type = 'button';
+    redactedTab.className = 'pv-tab';
+    redactedTab.textContent = t.content.previewTabRedacted;
+
+    const originalTab = document.createElement('button');
+    originalTab.type = 'button';
+    originalTab.className = 'pv-tab';
+    originalTab.textContent = t.content.previewTabOriginal;
+
+    tabs.append(redactedTab, originalTab);
+    head.append(toggleBtn, tabs);
+
+    const body = document.createElement('div');
+    body.className = 'pv-body';
+
+    box.append(head, body);
+    details.append(box);
+
+    renderTextPreview = () => {
+      toggleBtn.textContent = isLong
+        ? `${expanded ? '▾' : '▸'} ${t.content.previewTextLabel}（${t.content.previewCharsSummary(original.length)} · ${expanded ? t.content.previewCollapse : t.content.previewExpand}）`
+        : `${t.content.previewTextLabel}（${t.content.previewCharsSummary(original.length)}）`;
+      toggleBtn.style.cursor = isLong ? 'pointer' : 'default';
+      body.className = isLong && !expanded ? 'pv-body compact' : 'pv-body';
+      redactedTab.setAttribute('aria-pressed', String(mode === 'redacted'));
+      originalTab.setAttribute('aria-pressed', String(mode === 'original'));
+
+      const currentRes = review.result;
+      if (mode === 'redacted') {
+        const spans = currentRes.hits
+          .map((h) => ({
+            start: h.index,
+            end: h.index + h.replaced.length,
+            title: `${h.ruleName}：${h.original}`,
+          }))
+          .sort((a, b) => a.start - b.start);
+        appendHighlightedText(body, currentRes.output, spans, 'pv-mark-redacted');
+      } else {
+        const spans = currentRes.hits
+          .map((h) => ({
+            start: h.sourceIndex,
+            end: h.sourceIndex + h.original.length,
+            title: `${h.ruleName} → ${h.replaced}`,
+          }))
+          .sort((a, b) => a.start - b.start);
+        appendHighlightedText(body, original, spans, 'pv-mark-original');
+      }
+    };
+
+    toggleBtn.addEventListener('click', () => {
+      if (!isLong) return;
+      expanded = !expanded;
+      renderTextPreview?.();
+    });
+    body.addEventListener('click', () => {
+      if (isLong && !expanded) {
+        expanded = true;
+        renderTextPreview?.();
+      }
+    });
+    redactedTab.addEventListener('click', () => {
+      mode = 'redacted';
+      renderTextPreview?.();
+    });
+    originalTab.addEventListener('click', () => {
+      mode = 'original';
+      renderTextPreview?.();
+    });
+
+    renderTextPreview();
+  }
 
   const footer = document.createElement('div');
   footer.className = 'footer';
@@ -285,9 +431,7 @@ export function showPreview(
   const confirmBtn = makeButton(t.content.btnDesensitizedPaste, 'confirm', 'btn');
   actionBar.append(cancelBtn, originalBtn, confirmBtn);
   footer.appendChild(actionBar);
-  dialog.appendChild(footer);
 
-  cancelBtn.autofocus = true;
   confirmBtn.addEventListener('click', (event) => {
     if (!event.isTrusted) return;
     closePreview();
@@ -312,7 +456,11 @@ export function showPreview(
   shadow.appendChild(dialog);
   activePreview = dialog;
   try {
+    // 先对空 dialog 调用 showModal() 再挂载含按钮的子节点，避免 Chromium 在跨源 iframe 中
+    // 执行 dialog 隐式 autofocus 时报 "Blocked autofocusing on a <button> element in a cross-origin subframe."
     dialog.showModal();
+    dialog.append(title, rows, footer);
+    cancelBtn.focus({ preventScroll: true });
   } catch (error) {
     closePreview();
     throw error;

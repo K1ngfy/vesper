@@ -26,6 +26,73 @@ export const zhCN = {
       name: '中国身份证号（严格校验）',
       description: '校验 18 位号码的地区前缀、出生日期和校验位（末位支持 X 或 x）',
     },
+    home_username: {
+      name: '主目录用户名',
+      description:
+        '识别 /Users/xxx/、/home/xxx/ 与 C:\\Users\\xxx\\ 路径中的用户名（仅替换用户名段）',
+    },
+    mac_address: {
+      name: 'MAC 地址',
+      description: '识别冒号或连字符分隔的 6 组十六进制 MAC 地址（排除全零与广播地址）',
+    },
+    cloud_bucket: {
+      name: '云存储桶',
+      description: '识别 s3://、gs://、oss://、cos:// 及 S3 / OSS / COS / GCS 域名中的存储桶名',
+    },
+    public_ipv4: {
+      name: '公网 IPv4 地址',
+      description: '仅识别公网 IPv4 地址，自动排除内网、回环、链路本地及保留网段',
+    },
+    ipv6: {
+      name: 'IPv6 地址',
+      description: '识别完整或压缩格式的 IPv6 地址（自动排除 :: 与 ::1 回环）',
+    },
+    iban: {
+      name: 'IBAN 国际银行账号',
+      description: '识别 15–34 位国际银行账号并通过 ISO 13616 MOD-97 校验',
+    },
+    us_ssn: {
+      name: '美国社会安全号（SSN）',
+      description: '识别 XXX-XX-XXXX 及带 SSN 标签的无横线/空格格式并校验有效区段',
+    },
+    user_host: {
+      name: '用户名和主机名',
+      description:
+        '识别终端提示符与 SSH 目标中的 user@host，分别替换用户名与主机名（自动排除公网邮箱）',
+    },
+    cloud_dev_token: {
+      name: '多平台开发与云密钥',
+      description:
+        '识别 Stripe、HuggingFace、Groq、xAI、npm、PyPI、Cloudflare、SendGrid、DigitalOcean、火山方舟等密钥',
+    },
+    cookie_auth: {
+      name: 'Cookie 与认证头',
+      description: '识别 Cookie、Set-Cookie、X-Auth-Key 及非 Bearer Authorization 请求头的值',
+    },
+    cjk_secret: {
+      name: '中文语境密码与密钥',
+      description: '识别“密码/口令/密钥/令牌：xxx”中的值（仅替换值段，自动过滤占位词）',
+    },
+    passport: {
+      name: '护照号',
+      description: '在“护照/Passport”语境下识别护照号码（仅替换号码段）',
+    },
+    birthday: {
+      name: '生日',
+      description: '在“生日/出生日期/DOB”语境下识别合法日期（仅替换日期段）',
+    },
+    device_serial: {
+      name: '设备序列号',
+      description: '在“序列号/S/N/Serial”语境下识别字母数字混合序列号（仅替换序列号段）',
+    },
+    crypto_key: {
+      name: '加密货币与钱包私钥',
+      description: '识别 Bitcoin WIF/BIP32、NEAR、Sui、Aptos、Nostr、Age、Zcash 及语境以太坊私钥',
+    },
+    seed_phrase: {
+      name: '钱包助记词',
+      description: '在“助记词/seed phrase/mnemonic”语境下识别 12 或 24 词助记词短语',
+    },
   },
 
   common: {
@@ -64,6 +131,7 @@ export const zhCN = {
     openSidePanel: '侧边栏',
     todayCount: '今日脱敏',
     times: '次',
+    viewStats: '查看本地脱敏统计',
     enableHere: '在此站点启用',
     enableGlobal: '开启全局拦截',
     enabling: '正在申请权限…',
@@ -72,6 +140,7 @@ export const zhCN = {
   options: {
     tabSchemes: '方案管理',
     tabSites: '站点拦截',
+    tabStats: '脱敏统计',
     tabSettings: '设置与数据',
     schemeListTitle: '方案列表',
     newScheme: '+ 新建方案',
@@ -80,6 +149,7 @@ export const zhCN = {
     addKeyword: '+ 关键词',
     addRegex: '+ 正则',
     addBuiltin: '+ 内置检测器',
+    addQuickWord: '+ 快速脱敏词',
     addRuleTitle: '添加规则',
     editRuleTitle: '编辑规则',
     closeModal: '关闭',
@@ -105,6 +175,10 @@ export const zhCN = {
     ruleTypeKeyword: '关键词',
     ruleTypeRegex: '正则',
     ruleTypeBuiltin: '内置',
+    ruleTypeQuickWord: '快速脱敏词',
+    quickWordPlaceholder: '输入脱敏词（如人名、代号、公司名、主机名）',
+    quickWordHint:
+      '将自动以该词命名，并在当前会话内替换为稳定随机令牌（{{VSP_TERM_…}}），支持工作台按范围还原。',
     ruleNamePlaceholder: '请输入规则名称（必填）',
     keywordPlaceholder: '精确关键词原文',
     regexPlaceholder: '正则表达式',
@@ -211,10 +285,45 @@ export const zhCN = {
       '脱敏时每个占位符（如 [EMAIL_1]）与原始文本的对应关系，默认只在当前浏览器会话内保留最近一批。开启后，最近 20 批对照会写入本机存储，方便跨会话还原原文。',
     persistMappingsRisk:
       '开启后，最近 20 批脱敏的「占位符 ↔ 原文」对照会写入本机存储，关闭浏览器后仍会保留。确认开启？',
+    clearMappingCache: '清理映射缓存',
+    clearedMappingCache: '已清理映射缓存',
     importInvalid: '文件校验失败：',
     autoCheckUpdate: '自动检查版本更新',
     autoCheckUpdateDesc:
       '定期（每 12 小时）通过公开的 GitHub Releases 接口检查是否有新正式版发布，不携带 Cookie 与任何本地文本或规则数据。',
+    showPasteTextPreview: '粘贴预览显示全文对照',
+    showPasteTextPreviewDesc:
+      '开启后，网页粘贴预览弹窗会增加可折叠的「脱敏结果 / 原文」对照框（长文本默认收起，仅在扩展隔离视图中展示）。',
+    enableStats: '本地脱敏统计看板',
+    enableStatsDesc:
+      '默认关闭。开启后仅在本机按天记录匿名统计计数（日期、站点域名、内置检测器类型），绝不保存任何原文或自定义词，滚动保留 30 天。',
+    clearStatsData: '清理统计数据',
+    clearedStatsData: '已清理统计数据',
+    statsRange7: '最近 7 天',
+    statsRange30: '最近 30 天',
+    statsClearBtn: '清空统计',
+    statsClearConfirm: '将清除本地保存的全部脱敏统计数据，确认继续？',
+    statsTotalRedactions: '累计脱敏',
+    statsTotalHits: '累计命中',
+    statsActiveDays: '活跃天数',
+    statsUnitTimes: '次',
+    statsUnitHits: '处',
+    statsUnitDays: '天',
+    statsDailyTrend: '每日脱敏趋势',
+    statsTopRules: '高频命中类型',
+    statsTopSites: '站点分布',
+    statsCustomRuleLabel: '自定义规则 / 快速脱敏词',
+    statsWorkbenchLabel: '本地工作台',
+    statsEmpty: '暂无统计数据，开启后执行网页粘贴脱敏或工作台复制脱敏结果时将自动记录。',
+    statsEmptySection: '暂无数据',
+    statsDisabledHint: '本地脱敏统计当前已关闭，可在「设置与数据 → 高级功能」中开启。',
+    statsGoSettings: '前往开启',
+    statsPrivacyNote:
+      '统计数据仅存本机，按天滚动保留最近 30 天，不记录原文与自定义词，导出配置 JSON 时不会包含统计数据。',
+    statsBarTooltip: (date: string, redactions: number, hits: number) =>
+      `${date}：${redactions} 次脱敏，${hits} 处命中`,
+    basicSettings: '基础设置',
+    advancedFeatures: '高级功能',
     checkUpdate: '检查更新',
     checkingUpdate: '检查中…',
     updateAvailableBadge: '有可用新版本',
@@ -310,6 +419,13 @@ export const zhCN = {
     previewTitle: '粘贴预览',
     previewList: '脱敏预览列表',
     previewHint: (n: number) => `检测到 ${n} 处敏感信息`,
+    previewTextLabel: '粘贴内容预览',
+    previewTabRedacted: '脱敏结果',
+    previewTabOriginal: '原文',
+    previewExpand: '展开',
+    previewCollapse: '收起',
+    previewCharsSummary: (n: number) => `共 ${n} 字`,
+    previewTruncated: (kb: number) => `… 仅预览前 ${kb} KB，实际粘贴仍为完整文本`,
     btnDesensitizedPaste: '脱敏粘贴',
     btnPasteOriginal: '粘贴原文',
     pasteOriginalConfirm: '确认粘贴未脱敏的原文？',
