@@ -6,8 +6,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { DETECTOR_LIST } from '../../core/detectors';
 import { resolveRuleName } from '../../core/engine';
 import { startEngineJob } from '../../core/worker-job';
-import type { DesensitizeResult, Rule } from '../../core/types';
-import { t } from '../../i18n';
+import type { DesensitizeResult, DetectorCategory, Rule } from '../../core/types';
+import { useI18n } from '../../i18n';
 
 interface Props {
   rule: Rule;
@@ -27,18 +27,22 @@ function parseMaskKeep(raw: string): number {
   return Math.max(0, Math.trunc(n));
 }
 
-function validateRegexSyntax(pattern: string, rawFlags?: string): string | null {
+function validateRegexSyntax(pattern: string, errPrefix: string, rawFlags?: string): string | null {
   try {
     let flags = rawFlags ?? 'g';
     if (!flags.includes('g')) flags += 'g';
     new RegExp(pattern, flags);
     return null;
   } catch (err) {
-    return `${t.options.errRegexInvalid}${(err as Error).message}`;
+    return `${errPrefix}${(err as Error).message}`;
   }
 }
 
+const DETECTOR_CATEGORIES: DetectorCategory[] = ['credentials', 'personal', 'network'];
+
 export default function RuleForm({ rule, onChange, showTest = true, nameError }: Props) {
+  const { locale, m, pluralMessage, detectorName, detectorDescription, detectorCategoryLabel } =
+    useI18n();
   const [sample, setSample] = useState('');
   const [sampleEdited, setSampleEdited] = useState(false);
   const [testRes, setTestRes] = useState<DesensitizeResult | null>(null);
@@ -74,7 +78,11 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
       return;
     }
     if (rule.type === 'regex') {
-      const syntaxErr = validateRegexSyntax(rule.pattern, rule.regexFlags);
+      const syntaxErr = validateRegexSyntax(
+        rule.pattern,
+        m.options.errRegexInvalid,
+        rule.regexFlags,
+      );
       if (syntaxErr) {
         setTestRes(null);
         setTestErr(syntaxErr);
@@ -113,8 +121,8 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
         const message = (err as Error).message;
         setTestErr(
           message === 'engine-timeout'
-            ? '规则执行超时（可能存在回溯风险）'
-            : message || '无法运行此规则',
+            ? m.options.ruleTestTimeout
+            : message || m.options.ruleTestRunFailed,
         );
       }
     }, 150);
@@ -123,7 +131,14 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
       clearTimeout(timer);
       job?.cancel();
     };
-  }, [showTest, effectiveSample, rule, needsPattern]);
+  }, [
+    showTest,
+    effectiveSample,
+    rule,
+    needsPattern,
+    m.options.ruleTestTimeout,
+    m.options.ruleTestRunFailed,
+  ]);
 
   const highlightedPreview = useMemo(() => {
     if (!testRes) return null;
@@ -136,7 +151,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
         <mark
           key={i}
           className="vesper-mark"
-          title={`${h.ruleName || resolveRuleName(rule)}：${h.original}`}
+          title={`${h.ruleName || resolveRuleName(rule, locale)}: ${h.original}`}
         >
           {h.replaced}
         </mark>,
@@ -145,7 +160,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
     });
     parts.push(testRes.output.slice(cursor));
     return parts;
-  }, [testRes, rule]);
+  }, [testRes, rule, locale]);
 
   return (
     <div className="space-y-4 text-sm">
@@ -153,8 +168,8 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
         <div className="space-y-2">
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-              {t.options.ruleTypeQuickWord}
-              <span className="ml-0.5 text-red-600" aria-hidden="true">
+              {m.options.ruleTypeQuickWord}
+              <span className="ms-0.5 text-red-600" aria-hidden="true">
                 *
               </span>
             </span>
@@ -169,10 +184,10 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                 const keyword = e.target.value;
                 update({ pattern: keyword, name: keyword.trim() });
               }}
-              placeholder={t.options.quickWordPlaceholder}
+              placeholder={m.options.quickWordPlaceholder}
             />
           </label>
-          <p className="text-[11px] text-[var(--vesper-text-dim)]">{t.options.quickWordHint}</p>
+          <p className="text-[11px] text-[var(--vesper-text-dim)]">{m.options.quickWordHint}</p>
         </div>
       ) : (
         <>
@@ -180,8 +195,8 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-                {t.options.ruleFieldName}
-                <span className="ml-0.5 text-red-600" aria-hidden="true">
+                {m.options.ruleFieldName}
+                <span className="ms-0.5 text-red-600" aria-hidden="true">
                   *
                 </span>
               </span>
@@ -196,7 +211,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                 }`}
                 value={rule.name}
                 onChange={(e) => update({ name: e.target.value })}
-                placeholder={t.options.ruleNamePlaceholder}
+                placeholder={m.options.ruleNamePlaceholder}
               />
               {nameError && (
                 <span className="mt-1 block text-[11px] text-red-600">{nameError}</span>
@@ -205,7 +220,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
 
             <label className="block sm:col-span-2">
               <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-                {rule.type === 'builtin' ? t.options.ruleFieldDetector : t.options.ruleFieldPattern}
+                {rule.type === 'builtin' ? m.options.ruleFieldDetector : m.options.ruleFieldPattern}
               </span>
               {rule.type === 'builtin' ? (
                 <select
@@ -213,20 +228,28 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                   value={rule.pattern}
                   onChange={(e) => {
                     const det = DETECTOR_LIST.find((d) => d.id === e.target.value)!;
-                    const shouldSyncName = !rule.name.trim() || rule.name === detector?.name;
+                    const currentLocalizedName = detector ? detectorName(detector.id) : undefined;
+                    const shouldSyncName =
+                      !rule.name.trim() ||
+                      rule.name === detector?.name ||
+                      rule.name === currentLocalizedName;
                     const shouldSyncReplacement =
                       !rule.replacement.trim() || rule.replacement === detector?.defaultReplacement;
                     update({
                       pattern: det.id,
                       ...(shouldSyncReplacement ? { replacement: det.defaultReplacement } : {}),
-                      ...(shouldSyncName ? { name: det.name } : {}),
+                      ...(shouldSyncName ? { name: detectorName(det.id) ?? det.name } : {}),
                     });
                   }}
                 >
-                  {DETECTOR_LIST.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
+                  {DETECTOR_CATEGORIES.map((cat) => (
+                    <optgroup key={cat} label={detectorCategoryLabel(cat)}>
+                      {DETECTOR_LIST.filter((d) => d.category === cat).map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {detectorName(d.id) ?? d.name}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               ) : (
@@ -236,8 +259,8 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                   onChange={(e) => update({ pattern: e.target.value })}
                   placeholder={
                     rule.type === 'keyword'
-                      ? t.options.keywordPlaceholder
-                      : t.options.regexPlaceholder
+                      ? m.options.keywordPlaceholder
+                      : m.options.regexPlaceholder
                   }
                 />
               )}
@@ -248,7 +271,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
-                {t.options.ruleFieldMode}
+                {m.options.ruleFieldMode}
               </span>
               <select
                 className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-black"
@@ -266,41 +289,41 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                   update({ mode: nextMode, replacement });
                 }}
               >
-                <option value="fixed">{t.options.modeFixed}</option>
-                <option value="numbered">{t.options.modeNumbered}</option>
-                <option value="mask">{t.options.modeMask}</option>
-                <option value="stable">{t.options.modeStable}</option>
+                <option value="fixed">{m.options.modeFixed}</option>
+                <option value="numbered">{m.options.modeNumbered}</option>
+                <option value="mask">{m.options.modeMask}</option>
+                <option value="stable">{m.options.modeStable}</option>
               </select>
             </label>
 
             <div className="sm:col-span-2">
               <span className="mb-1 block text-xs font-medium text-[var(--vesper-text-dim)]">
                 {rule.mode === 'stable'
-                  ? t.options.modeStable
+                  ? m.options.modeStable
                   : rule.mode === 'mask'
-                    ? t.options.ruleFieldMask
-                    : t.options.ruleFieldReplacement}
+                    ? m.options.ruleFieldMask
+                    : m.options.ruleFieldReplacement}
               </span>
               {rule.mode === 'stable' ? (
-                <p className="text-xs text-[var(--vesper-text-dim)]">{t.options.stableRuleHint}</p>
+                <p className="text-xs text-[var(--vesper-text-dim)]">{m.options.stableRuleHint}</p>
               ) : rule.mode !== 'mask' ? (
                 <>
                   <input
                     className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-black"
                     value={rule.replacement}
                     onChange={(e) => update({ replacement: e.target.value })}
-                    placeholder={t.options.replacementPlaceholder}
+                    placeholder={m.options.replacementPlaceholder}
                   />
                   {showNumberedHint && (
                     <p className="mt-1 text-[11px] text-[var(--vesper-text-dim)]">
-                      {t.options.numberedSlotHint}
+                      {m.options.numberedSlotHint}
                     </p>
                   )}
                 </>
               ) : (
                 <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--vesper-border)] bg-neutral-50/70 px-2.5 py-1.5 text-xs text-[var(--vesper-text-dim)]">
                   <label className="flex items-center gap-1.5">
-                    {t.options.maskHead}
+                    {m.options.maskHead}
                     <input
                       type="number"
                       min={0}
@@ -318,7 +341,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                     />
                   </label>
                   <label className="flex items-center gap-1.5">
-                    {t.options.maskTail}
+                    {m.options.maskTail}
                     <input
                       type="number"
                       min={0}
@@ -335,14 +358,14 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
                       }
                     />
                   </label>
-                  <label className="ml-1 flex items-center gap-1.5 text-black">
+                  <label className="ms-1 flex items-center gap-1.5 text-black">
                     <input
                       type="checkbox"
                       className="accent-black"
                       checked={rule.maskKeepDomain ?? false}
                       onChange={(e) => update({ maskKeepDomain: e.target.checked })}
                     />
-                    {t.options.maskKeepDomain}
+                    {m.options.maskKeepDomain}
                   </label>
                 </div>
               )}
@@ -354,7 +377,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
       {/* 行3：类型相关选项与说明 */}
       {rule.type === 'builtin' && detector && (
         <div className="rounded-md bg-neutral-50 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
-          {detector.description}
+          {detectorDescription(detector.id) ?? detector.description}
         </div>
       )}
       {rule.type === 'regex' && (
@@ -367,12 +390,12 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
               onChange={(e) => update({ regexFlags: e.target.value })}
             />
           </label>
-          <span className="text-[11px]">{t.options.regexCatastrophicHint}</span>
+          <span className="text-[11px]">{m.options.regexCatastrophicHint}</span>
         </div>
       )}
       {rule.type === 'keyword' && (
         <div className="flex flex-wrap items-center gap-4 rounded-md bg-neutral-50 px-3 py-2 text-xs text-black">
-          <span className="text-[var(--vesper-text-dim)]">{t.options.ruleFieldOptions}</span>
+          <span className="text-[var(--vesper-text-dim)]">{m.options.ruleFieldOptions}</span>
           <label className="flex cursor-pointer items-center gap-1.5">
             <input
               type="checkbox"
@@ -380,7 +403,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
               checked={rule.caseSensitive ?? false}
               onChange={(e) => update({ caseSensitive: e.target.checked })}
             />
-            {t.options.caseSensitive}
+            {m.options.caseSensitive}
           </label>
           <label className="flex cursor-pointer items-center gap-1.5">
             <input
@@ -389,7 +412,7 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
               checked={rule.wholeWord ?? false}
               onChange={(e) => update({ wholeWord: e.target.checked })}
             />
-            {t.options.wholeWord}
+            {m.options.wholeWord}
           </label>
         </div>
       )}
@@ -398,20 +421,20 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
       {showTest && (
         <div className="rounded-lg border border-[var(--vesper-border)] bg-neutral-50/70 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-black">{t.options.ruleTestTitle}</span>
+            <span className="text-xs font-semibold text-black">{m.options.ruleTestTitle}</span>
             <div className="text-xs">
               {testing ? (
-                <span className="text-[var(--vesper-text-dim)]">{t.options.ruleTestRunning}</span>
+                <span className="text-[var(--vesper-text-dim)]">{m.options.ruleTestRunning}</span>
               ) : testErr ? (
                 <span className="font-medium text-red-600">⚠ {testErr}</span>
               ) : effectiveSample && testRes ? (
                 testRes.hits.length > 0 ? (
                   <span className="rounded-full bg-black px-2 py-0.5 text-[11px] font-medium text-white">
-                    {t.options.ruleTestHits(testRes.hits.length)}
+                    {pluralMessage(m.options.ruleTestHits, testRes.hits.length)}
                   </span>
                 ) : (
                   <span className="rounded-full border border-[var(--vesper-border)] bg-white px-2 py-0.5 text-[11px] text-[var(--vesper-text-dim)]">
-                    {t.options.ruleTestNoHits}
+                    {m.options.ruleTestNoHits}
                   </span>
                 )
               ) : null}
@@ -421,13 +444,14 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-[11px] text-[var(--vesper-text-dim)]">
-                {t.options.ruleTestInputLabel}
+                {m.options.ruleTestInputLabel}
               </span>
               <textarea
                 data-testid="rule-test-input"
+                dir="auto"
                 rows={5}
                 className="min-h-[128px] w-full resize-y rounded-md border border-[var(--vesper-border)] bg-white p-2.5 font-mono text-xs leading-5 outline-none focus:border-black"
-                placeholder={t.options.ruleTestPlaceholder}
+                placeholder={m.options.ruleTestPlaceholder}
                 value={effectiveSample}
                 onChange={(e) => {
                   setSampleEdited(true);
@@ -439,19 +463,20 @@ export default function RuleForm({ rule, onChange, showTest = true, nameError }:
 
             <div className="flex flex-col">
               <span className="mb-1 block text-[11px] text-[var(--vesper-text-dim)]">
-                {t.options.ruleTestOutputLabel}
+                {m.options.ruleTestOutputLabel}
               </span>
               <div
                 data-testid="rule-test-output"
+                dir="auto"
                 className="min-h-[128px] max-h-[240px] flex-1 overflow-auto whitespace-pre-wrap break-all rounded-md border border-[var(--vesper-border)] bg-white p-2.5 font-mono text-xs leading-5"
               >
                 {!effectiveSample ? (
                   <span className="font-sans text-[var(--vesper-text-dim)]">
-                    {t.options.ruleTestOutputPlaceholder}
+                    {m.options.ruleTestOutputPlaceholder}
                   </span>
                 ) : needsPattern ? (
                   <span className="font-sans text-[var(--vesper-text-dim)]">
-                    {t.options.ruleTestNeedPattern}
+                    {m.options.ruleTestNeedPattern}
                   </span>
                 ) : testErr ? (
                   <span className="font-sans text-red-600">⚠ {testErr}</span>

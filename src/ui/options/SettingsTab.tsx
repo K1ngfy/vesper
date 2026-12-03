@@ -27,10 +27,11 @@ import {
   type ExportBundle,
   type Settings,
 } from '../../storage';
-import { t } from '../../i18n';
+import { LOCALE_LIST, useI18n, type LocaleCode } from '../../i18n';
 import Toggle from '../Toggle';
 
 export default function SettingsTab() {
+  const { m, locale, setLocale, text } = useI18n();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState | undefined>(undefined);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -76,7 +77,7 @@ export default function SettingsTab() {
   }
 
   async function onExport() {
-    if (!window.confirm(t.options.exportWarn)) return;
+    if (!window.confirm(m.options.exportWarn)) return;
     const bundle = await exportAll();
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -90,24 +91,24 @@ export default function SettingsTab() {
   async function onImportFile(file: File) {
     try {
       const data: unknown = JSON.parse(await file.text());
-      const err = validateImport(data);
+      const err = validateImport(data, locale);
       if (err) {
-        setNotice(`${t.options.importInvalid}${err}`);
+        setNotice(`${m.options.importInvalid}${err}`);
         return;
       }
       await importAll(data as ExportBundle);
       await sendMessage({ type: 'REFRESH_SITE_REGISTRATIONS' });
-      setNotice('导入成功');
+      setNotice(m.options.importSuccess);
       const s = await getSettings();
       if (s) setSettings(s);
     } catch {
-      setNotice(`${t.options.importInvalid}JSON 解析失败`);
+      setNotice(`${m.options.importInvalid}${m.options.importJsonFailed}`);
     }
   }
 
   async function onClearAll() {
-    if (!window.confirm(t.options.clearAllConfirm)) return;
-    if (!window.confirm(t.options.clearAllConfirm)) return; // 二次确认
+    if (!window.confirm(m.options.clearAllConfirm)) return;
+    if (!window.confirm(m.options.clearAllConfirm)) return; // 二次确认
     await clearAll();
     const perms = await chrome.permissions.getAll().catch(() => ({ origins: [] as string[] }));
     const optionalOrigins = (perms.origins ?? []).filter((o) => /^(?:\*|https?):\/\//.test(o));
@@ -117,11 +118,11 @@ export default function SettingsTab() {
     await sendMessage({ type: 'REFRESH_SITE_REGISTRATIONS' });
     const s = await getSettings();
     if (s) setSettings(s);
-    setNotice('已清除并重置为初始状态');
+    setNotice(m.options.clearedAndReset);
   }
 
   async function onTogglePersistMappings(checked: boolean) {
-    if (checked && !window.confirm(t.options.persistMappingsRisk)) return;
+    if (checked && !window.confirm(m.options.persistMappingsRisk)) return;
     await update({
       persistMappings: checked,
       ...(checked ? { persistMappingsUsed: true } : {}),
@@ -167,18 +168,18 @@ export default function SettingsTab() {
       if (hasAvailableUpdate(version, next) && next?.latestVersion) {
         setUpdateMsg(
           isUpdateReadyToReload(version, next)
-            ? t.options.updateReadyText(next.latestVersion)
-            : t.options.updateDownloadingText(next.latestVersion),
+            ? text('options.updateReadyText', { version: next.latestVersion })
+            : text('options.updateDownloadingText', { version: next.latestVersion }),
         );
       } else if (next?.status === 'throttled') {
-        setUpdateMsg(t.options.updateThrottled);
+        setUpdateMsg(m.options.updateThrottled);
       } else if (next?.status === 'unsupported') {
-        setUpdateMsg(t.options.updateUnsupported);
+        setUpdateMsg(m.options.updateUnsupported);
       } else {
-        setUpdateMsg(t.options.upToDate(version));
+        setUpdateMsg(text('options.upToDate', { version }));
       }
     } catch {
-      setUpdateMsg(t.options.checkUpdateFailed('未知错误'));
+      setUpdateMsg(text('options.checkUpdateFailed', { error: m.common.unknownError }));
     } finally {
       setCheckingUpdate(false);
     }
@@ -193,30 +194,55 @@ export default function SettingsTab() {
       {/* 分组一：基础设置 */}
       <section className="space-y-2">
         <div className="px-1 text-xs font-medium text-[var(--vesper-text-dim)]">
-          {t.options.basicSettings}
+          {m.options.basicSettings}
         </div>
         <div className="divide-y divide-[var(--vesper-border)] rounded-lg border border-[var(--vesper-border)] bg-white text-sm">
           <label className="flex items-center justify-between px-4 py-3">
-            <span className="font-medium">{t.popup.globalSwitch}</span>
+            <span className="font-medium">{m.popup.globalSwitch}</span>
             <Toggle
               checked={settings?.globalEnabled ?? true}
               onChange={(v) => void update({ globalEnabled: v })}
             />
           </label>
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
+            <label htmlFor="settings-language-select" className="min-w-0 flex-1">
+              <span className="font-medium">{m.options.language}</span>
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
+                {m.options.languageDesc}
+              </span>
+            </label>
+            <select
+              id="settings-language-select"
+              data-testid="settings-language-select"
+              value={locale}
+              onChange={(e) => {
+                const nextLocale = e.target.value as LocaleCode;
+                setSettings((prev) => (prev ? { ...prev, locale: nextLocale } : prev));
+                void setLocale(nextLocale);
+              }}
+              className="shrink-0 rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-sm outline-none focus:border-black"
+            >
+              {LOCALE_LIST.map((item) => (
+                <option key={item.code} value={item.code}>
+                  {item.nativeName}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </section>
 
       {/* 分组二：高级功能 */}
       <section className="space-y-2">
         <div className="px-1 text-xs font-medium text-[var(--vesper-text-dim)]">
-          {t.options.advancedFeatures}
+          {m.options.advancedFeatures}
         </div>
         <div className="divide-y divide-[var(--vesper-border)] rounded-lg border border-[var(--vesper-border)] bg-white text-sm">
           <div className="flex items-stretch justify-between gap-4 px-4 py-3">
             <label className="min-w-0 flex-1 cursor-pointer">
-              <span className="font-medium">{t.options.persistMappings}</span>
+              <span className="font-medium">{m.options.persistMappings}</span>
               <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-                {t.options.persistMappingsDesc}
+                {m.options.persistMappingsDesc}
               </span>
             </label>
             <div className="flex shrink-0 flex-col items-end justify-between gap-2">
@@ -232,8 +258,8 @@ export default function SettingsTab() {
                   className="whitespace-nowrap text-[10px] font-normal text-red-500/75 transition-colors hover:text-red-600 hover:underline"
                 >
                   {clearedCache
-                    ? t.options.clearedMappingCache
-                    : `${t.options.clearMappingCache} (${formatCacheSize(cacheBytes)})`}
+                    ? m.options.clearedMappingCache
+                    : `${m.options.clearMappingCache} (${formatCacheSize(cacheBytes)})`}
                 </button>
               )}
             </div>
@@ -241,9 +267,9 @@ export default function SettingsTab() {
 
           <label className="flex items-start justify-between gap-4 px-4 py-3">
             <span>
-              <span className="font-medium">{t.options.showPasteTextPreview}</span>
+              <span className="font-medium">{m.options.showPasteTextPreview}</span>
               <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-                {t.options.showPasteTextPreviewDesc}
+                {m.options.showPasteTextPreviewDesc}
               </span>
             </span>
             <Toggle
@@ -254,9 +280,9 @@ export default function SettingsTab() {
 
           <div className="flex items-stretch justify-between gap-4 px-4 py-3">
             <label className="min-w-0 flex-1 cursor-pointer">
-              <span className="font-medium">{t.options.enableStats}</span>
+              <span className="font-medium">{m.options.enableStats}</span>
               <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-                {t.options.enableStatsDesc}
+                {m.options.enableStatsDesc}
               </span>
             </label>
             <div className="flex shrink-0 flex-col items-end justify-between gap-2">
@@ -272,8 +298,8 @@ export default function SettingsTab() {
                   className="whitespace-nowrap text-[10px] font-normal text-red-500/75 transition-colors hover:text-red-600 hover:underline"
                 >
                   {clearedStats
-                    ? t.options.clearedStatsData
-                    : `${t.options.clearStatsData} (${formatCacheSize(statsBytes)})`}
+                    ? m.options.clearedStatsData
+                    : `${m.options.clearStatsData} (${formatCacheSize(statsBytes)})`}
                 </button>
               )}
             </div>
@@ -281,18 +307,18 @@ export default function SettingsTab() {
         </div>
       </section>
 
-      <section className="flex gap-3">
+      <section className="flex flex-wrap gap-3">
         <button
           className="rounded-md border border-[var(--vesper-border)] px-4 py-2 text-sm hover:border-[var(--vesper-accent)]"
           onClick={() => void onExport()}
         >
-          {t.common.export} JSON
+          {m.common.export} JSON
         </button>
         <button
           className="rounded-md border border-[var(--vesper-border)] px-4 py-2 text-sm hover:border-[var(--vesper-accent)]"
           onClick={() => fileRef.current?.click()}
         >
-          {t.common.import} JSON
+          {m.common.import} JSON
         </button>
         <input
           ref={fileRef}
@@ -306,10 +332,10 @@ export default function SettingsTab() {
           }}
         />
         <button
-          className="ml-auto rounded-md border border-neutral-300 px-4 py-2 text-sm text-neutral-500 hover:border-black"
+          className="ms-auto rounded-md border border-neutral-300 px-4 py-2 text-sm text-neutral-500 hover:border-black"
           onClick={() => void onClearAll()}
         >
-          {t.options.clearAll}
+          {m.options.clearAll}
         </button>
       </section>
 
@@ -317,7 +343,7 @@ export default function SettingsTab() {
 
       <section className="rounded-lg border border-[var(--vesper-border)] bg-[#ffffff] p-4 text-sm">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="font-medium">{t.options.about}</span>
+          <span className="font-medium">{m.options.about}</span>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -325,13 +351,13 @@ export default function SettingsTab() {
               onClick={() => void onCheckUpdate()}
               className="rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1 text-xs text-[var(--vesper-text)] transition-colors hover:border-black disabled:cursor-wait disabled:opacity-60"
             >
-              {checkingUpdate ? t.options.checkingUpdate : t.options.checkUpdate}
+              {checkingUpdate ? m.options.checkingUpdate : m.options.checkUpdate}
             </button>
             <a
               href={GITHUB_REPO_URL}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={t.options.githubRepo}
+              aria-label={m.options.githubRepo}
               title={GITHUB_REPO_URL}
               className="inline-flex items-center justify-center rounded-md p-1 text-[var(--vesper-text-dim)] transition-colors hover:bg-neutral-100 hover:text-[var(--vesper-accent)]"
             >
@@ -356,8 +382,8 @@ export default function SettingsTab() {
             <span className="inline-flex items-center gap-1.5 font-medium">
               <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
               {updateReady
-                ? t.options.updateReadyText(updateState.latestVersion)
-                : t.options.updateDownloadingText(updateState.latestVersion)}
+                ? text('options.updateReadyText', { version: updateState.latestVersion })
+                : text('options.updateDownloadingText', { version: updateState.latestVersion })}
             </span>
             {updateReady && (
               <button
@@ -366,7 +392,7 @@ export default function SettingsTab() {
                 onClick={() => chrome.runtime.reload()}
                 className="rounded bg-black px-2.5 py-1 font-medium text-white hover:bg-neutral-800"
               >
-                {t.options.restartToUpdate}
+                {m.options.restartToUpdate}
               </button>
             )}
           </div>
@@ -376,14 +402,10 @@ export default function SettingsTab() {
         )}
         <div className="space-y-1 text-xs text-[var(--vesper-text-dim)]">
           <div>
-            {t.appName} v{version} · {t.slogan}
+            {m.appName} v{version} · {m.slogan}
           </div>
-          <div>{t.options.updateStoreHint}</div>
-          <div>{t.options.privacy}</div>
-          <div className="pt-1 font-mono text-[10px]">
-            Vesper processes all text locally on your device. It collects, stores remotely, and
-            transmits no data. Your rules and texts never leave your browser.
-          </div>
+          <div>{m.options.updateStoreHint}</div>
+          <div>{m.options.privacy}</div>
         </div>
       </section>
     </div>

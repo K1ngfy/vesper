@@ -48,6 +48,7 @@ export function useSyncScroll(
     if (!left || !right || !rendered || !enabled) return;
     const mirror = document.createElement('div');
     mirror.setAttribute('aria-hidden', 'true');
+    mirror.setAttribute('dir', left.getAttribute('dir') || 'auto');
     mirror.className = 'vesper-scroll-mirror';
     mirror.append(document.createTextNode(text), document.createTextNode('\u200b'));
     document.body.append(mirror);

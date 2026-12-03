@@ -83,7 +83,7 @@ test.describe('Trusted Types 站点（innerHTML 被禁）', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     await setup(page, 'preview');
     await realPaste(page, context, '#ce', '联系星辰科技');
-    await expect(page.getByText(/检测到 1 处敏感信息/)).toBeVisible();
+    await expect(page.getByText(/Detected 1 sensitive item/)).toBeVisible();
     await page.locator('[data-act="confirm"]').click();
     await expect(page.locator('#ce')).toHaveText('联系公司A');
     expect(errors).toEqual([]);
@@ -95,7 +95,7 @@ test.describe('Trusted Types 站点（innerHTML 被禁）', () => {
     await setup(page, 'auto');
     await realPaste(page, context, '#ta', '星辰科技项目');
     await expect(page.locator('#ta')).toHaveValue('公司A项目');
-    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible();
+    await expect(page.getByText(/Vesper redacted 1 item/)).toBeVisible();
     expect(errors).toEqual([]);
   });
 });

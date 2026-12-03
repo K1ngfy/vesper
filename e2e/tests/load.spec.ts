@@ -42,14 +42,14 @@ test('扩展加载后 SW 启动、Popup 渲染品牌页', async ({ extCtx, exten
   const page = await extCtx.newPage();
   await page.goto(`chrome-extension://${extensionId}/popup.html`);
   await expect(page.getByText('Vesper', { exact: true })).toBeVisible();
-  await expect(page.getByText('粘贴之前，先过一遍 Vesper。')).toBeVisible();
+  await expect(page.getByText("Your words pass. Your secrets don't.")).toBeVisible();
 });
 
 test('工作台页渲染双栏布局', async ({ extCtx, extensionId }) => {
   const page = await extCtx.newPage();
   await page.goto(`chrome-extension://${extensionId}/workbench.html`);
-  await expect(page.getByText('原文')).toBeVisible();
-  await expect(page.getByText('脱敏结果')).toBeVisible();
+  await expect(page.getByText('Original')).toBeVisible();
+  await expect(page.getByText('Redacted Output')).toBeVisible();
 });
 
 test('核心场景：工作台输入 fixture 文本得到脱敏结果', async ({ extCtx, extensionId }) => {
@@ -68,7 +68,7 @@ test('种子数据就绪：默认方案与预置站点已写入', async ({ extCt
   const page = await extCtx.newPage();
   await page.goto(`chrome-extension://${extensionId}/popup.html`);
   // 方案下拉应有"默认方案"选项
-  await expect(page.locator('option', { hasText: '默认方案' })).toHaveCount(1);
+  await expect(page.locator('option', { hasText: 'Default Scheme' })).toHaveCount(1);
 });
 
 test('还原模式：脱敏产物的占位符可还原回原文', async ({ extCtx, extensionId }) => {
@@ -83,7 +83,7 @@ test('还原模式：脱敏产物的占位符可还原回原文', async ({ extCt
   const desens = (await result.innerText()).trim();
 
   // 2) 切到还原模式，把脱敏产物粘进还原框
-  await page.getByRole('button', { name: '还原模式' }).click();
+  await page.getByRole('button', { name: 'Restore' }).click();
   await page.locator('textarea').first().fill(desens);
 
   // 3) 还原输出区应包含原文邮箱（同值一致 → 同一占位符还原为同一原值）
@@ -99,7 +99,7 @@ test('已打开的工作台跟随后续脱敏更新还原映射', async ({ extCt
         chrome.runtime.sendMessage({ type: 'RECORD_MAPPING', schemeId: 'test', mapping }),
       mapping,
     );
-  await page.getByRole('button', { name: '还原模式' }).click();
+  await page.getByRole('button', { name: 'Restore' }).click();
   await page.locator('textarea').fill('回复 [EMAIL_1]');
   const result = page.locator('div.whitespace-pre-wrap');
 
@@ -108,7 +108,7 @@ test('已打开的工作台跟随后续脱敏更新还原映射', async ({ extCt
   await record({ '[EMAIL_1]': 'second@example.com' });
   await expect(result).toContainText('回复 second@example.com');
   await record({});
-  await expect(page.getByText('暂无可还原的映射')).toBeVisible();
+  await expect(page.getByText('No restoration mappings available')).toBeVisible();
   await expect(result).toContainText('回复 [EMAIL_1]');
 });
 
@@ -150,7 +150,7 @@ test('侧边栏采用上下布局，工作台采用左右布局，且脱敏/还�
   expect(spSwitch.y + spSwitch.height).toBeLessThanOrEqual(spOutBox.y + 1);
 
   // 切到还原模式验证仍为上下布局且高亮为淡红色
-  await spPage.getByRole('button', { name: '还原模式' }).click();
+  await spPage.getByRole('button', { name: 'Restore' }).click();
   const spResInBox = (await spPage.getByTestId('workbench-pane-input').boundingBox())!;
   const spResOutBox = (await spPage.getByTestId('workbench-pane-output').boundingBox())!;
   expect(Math.abs(spResInBox.x - spResOutBox.x)).toBeLessThan(4);
@@ -176,7 +176,7 @@ test('Popup 点击「侧边栏」在同步用户手势内打开原生侧边栏�
   // 1) Chrome 原生路径：同步手势栈帧内直接调用 sidePanel.open，且可见探活通过后不误弹独立窗口
   const popup1 = await extCtx.newPage();
   await popup1.goto(`chrome-extension://${extensionId}/popup.html`);
-  await expect(popup1.getByRole('button', { name: '侧边栏' })).toBeVisible();
+  await expect(popup1.getByRole('button', { name: 'Side Panel' })).toBeVisible();
   await popup1.waitForTimeout(100);
   await popup1.evaluate(() => {
     const orig = chrome.sidePanel.open.bind(chrome.sidePanel);
@@ -187,7 +187,7 @@ test('Popup 点击「侧边栏」在同步用户手势内打开原生侧边栏�
       return orig(opts);
     };
   });
-  await popup1.getByRole('button', { name: '侧边栏' }).click();
+  await popup1.getByRole('button', { name: 'Side Panel' }).click();
   await expect
     .poll(async () => {
       const contexts = await sw.evaluate(() =>
@@ -205,9 +205,9 @@ test('Popup 点击「侧边栏」在同步用户手势内打开原生侧边栏�
   const arcWindowPromise = extCtx.waitForEvent('page', (p) =>
     p.url().includes('/sidepanel.html?mode=window'),
   );
-  await popup2.getByRole('button', { name: '侧边栏' }).click();
+  await popup2.getByRole('button', { name: 'Side Panel' }).click();
   const arcSideWindow = await arcWindowPromise;
-  await expect(arcSideWindow.getByText('原文')).toBeVisible();
+  await expect(arcSideWindow.getByText('Original')).toBeVisible();
   await arcSideWindow.close();
   await sw.evaluate(() => chrome.storage.local.remove('vesper:isArc'));
 
@@ -224,9 +224,9 @@ test('Popup 点击「侧边栏」在同步用户手势内打开原生侧边栏�
   const hungFallbackPromise = extCtx.waitForEvent('page', (p) =>
     p.url().includes('/sidepanel.html?mode=window'),
   );
-  await popup3.getByRole('button', { name: '侧边栏' }).click();
+  await popup3.getByRole('button', { name: 'Side Panel' }).click();
   const hungFallbackPage = await hungFallbackPromise;
-  await expect(hungFallbackPage.getByText('原文')).toBeVisible();
+  await expect(hungFallbackPage.getByText('Original')).toBeVisible();
   await hungFallbackPage.close();
   await sw.evaluate(() =>
     Promise.all([
@@ -256,7 +256,7 @@ test('工作台按实例悬停浮动标签撤销与恢复，高亮、规则标�
   await marks.first().hover();
   const popover = page.getByTestId('mark-hover-popover');
   await expect(popover).toBeVisible();
-  await expect(page.getByTestId('mark-hover-action')).toHaveText('撤销脱敏');
+  await expect(page.getByTestId('mark-hover-action')).toHaveText('Undo redaction');
   await page.getByTestId('mark-hover-action').click();
 
   await expect(marks).toHaveCount(1);
@@ -271,7 +271,7 @@ test('工作台按实例悬停浮动标签撤销与恢复，高亮、规则标�
   const tag = page.locator('.review-tag').first();
   await expect(tag).toContainText('1/2');
 
-  await page.getByRole('button', { name: '复制结果' }).click();
+  await page.getByRole('button', { name: 'Copy Result' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     '前 a@example.com 中 [EMAIL_1] 后',
   );
@@ -287,7 +287,7 @@ test('工作台按实例悬停浮动标签撤销与恢复，高亮、规则标�
   // 悬停已撤销条目，通过浮动标签恢复脱敏
   await excluded.hover();
   await expect(popover).toBeVisible();
-  await expect(page.getByTestId('mark-hover-action')).toHaveText('恢复脱敏');
+  await expect(page.getByTestId('mark-hover-action')).toHaveText('Re-apply redaction');
   await page.getByTestId('mark-hover-action').click();
   await expect(marks).toHaveCount(2);
   await page.close();
@@ -320,7 +320,7 @@ test('工作台默认折叠未变更行、Gutter 蓝/红/混合标记、悬停�
   );
 
   // 1) 不存在独立「命中清单」区域，顶部规则栏横跨整个内容区，标签无撤销图标且生效态为绿色
-  await expect(page.getByText('命中清单')).toHaveCount(0);
+  await expect(page.getByText('Matched Rules')).toHaveCount(0);
   const ruleBar = page.getByTestId('workbench-rule-bar');
   await expect(ruleBar).toBeVisible({ timeout: 5000 });
   const barBox = (await ruleBar.boundingBox())!;
@@ -331,7 +331,7 @@ test('工作台默认折叠未变更行、Gutter 蓝/红/混合标记、悬停�
 
   const tags = ruleBar.locator('.review-tag');
   await expect(tags).toHaveCount(3);
-  for (const name of ['邮箱', '手机号', 'IPv4']) {
+  for (const name of ['Email Address', 'China Mobile Number', 'IPv4']) {
     const chip = ruleBar.locator('.review-tag', { hasText: name });
     await expect(chip).toHaveAttribute('aria-pressed', 'true');
     const text = (await chip.textContent()) ?? '';
@@ -344,14 +344,14 @@ test('工作台默认折叠未变更行、Gutter 蓝/红/混合标记、悬停�
 
   // 2) 默认处于折叠状态：未变更的第 1、3 行隐藏，仅展示第 2、4 行及折叠占位，但复制仍为完整 4 行文本
   await expect(foldToggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 2/4 行');
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('showing 2/4 lines');
   await expect(result).not.toContainText('第一行普通文本没有敏感信息');
   await expect(result).not.toContainText('第三行依然是普通说明文本');
   await expect(result).toContainText('第二行包含 [EMAIL_1] 以及 [PHONE_1] 两处');
   await expect(result).toContainText('第四行服务器地址 [IP_1]');
   await expect(result.getByTestId('fold-gap')).toHaveCount(2);
 
-  await page.getByRole('button', { name: '复制结果' }).click();
+  await page.getByRole('button', { name: 'Copy Result' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     [
       '第一行普通文本没有敏感信息',
@@ -410,7 +410,7 @@ test('工作台默认折叠未变更行、Gutter 蓝/红/混合标记、悬停�
 
   // 恢复第 2 行手机号 → 变回 mixed；再恢复邮箱 → 变回纯红 redacted
   await result.locator('mark.vesper-mark-excluded', { hasText: '13812345678' }).hover();
-  await expect(page.getByTestId('mark-hover-action')).toHaveText('恢复脱敏');
+  await expect(page.getByTestId('mark-hover-action')).toHaveText('Re-apply redaction');
   await page.getByTestId('mark-hover-action').click();
   await expect(markers.nth(0)).toHaveAttribute('data-status', 'mixed');
 
@@ -442,7 +442,9 @@ test('工作台默认折叠未变更行、Gutter 蓝/红/混合标记、悬停�
   );
   await input.fill(longLines.join('\n'));
   await expect.poll(() => markers.count(), { timeout: 5000 }).toBeGreaterThanOrEqual(560);
-  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 560/1120 行');
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText(
+    'showing 560/1,120 lines',
+  );
 
   // 折叠态下左侧滚动到底部，右侧结果同步滚到底部，且最后一条 Gutter 标记仍在视口内
   await input.evaluate((el) => {
@@ -496,7 +498,7 @@ test('工作台还原模式默认折叠未变更行并显示位置标记，展�
     }),
   );
 
-  await page.getByRole('button', { name: '还原模式' }).click();
+  await page.getByRole('button', { name: 'Restore' }).click();
   await page.locator('textarea').fill(['普通前缀行', '联系人：[EMAIL_1]', '普通后缀行'].join('\n'));
 
   const outputPane = page.getByTestId('workbench-pane-output');
@@ -508,7 +510,7 @@ test('工作台还原模式默认折叠未变更行并显示位置标记，展�
   await expect(result).not.toContainText('普通前缀行');
   await expect(markers).toHaveCount(1);
 
-  await page.getByRole('button', { name: '复制' }).click();
+  await page.getByRole('button', { name: 'Copy' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     ['普通前缀行', '联系人：alice@example.com', '普通后缀行'].join('\n'),
   );
@@ -648,21 +650,21 @@ test('工作台临时脱敏规则：Gutter + 入口、即时生效、不重置�
 
   // 2) 验证 Gutter 末端 + 按钮悬停提示并点击打开轻量规则弹窗
   await expect(addTempBtn).toBeVisible();
-  await expect(addTempBtn).toHaveAttribute('title', '添加临时脱敏规则');
+  await expect(addTempBtn).toHaveAttribute('title', 'Add temporary redaction rule');
   await addTempBtn.click();
 
   const modal = page.getByTestId('add-rule-modal');
   await expect(modal).toBeVisible();
-  await expect(modal.getByText('添加临时脱敏规则')).toBeVisible();
+  await expect(modal.getByText('Add temporary redaction rule')).toBeVisible();
   await expect(modal.getByTestId('rule-test-input')).toHaveCount(0);
 
   // 非空校验生效
   await modal.getByTestId('confirm-add-rule').click();
-  await expect(modal.getByText('请先填写规则名称').first()).toBeVisible();
+  await expect(modal.getByText('Please enter a rule name').first()).toBeVisible();
 
-  await modal.getByLabel(/规则名称/).fill('临时保密词');
-  await modal.getByPlaceholder('精确关键词原文').fill('星辰绝密');
-  await modal.getByPlaceholder(/替换文本/).fill('[TEMP_1]');
+  await modal.getByLabel(/Rule Name/).fill('临时保密词');
+  await modal.getByPlaceholder('Exact keyword text').fill('星辰绝密');
+  await modal.getByPlaceholder(/Replacement/).fill('[TEMP_1]');
   await modal.getByTestId('confirm-add-rule').click();
   await expect(modal).toHaveCount(0);
 
@@ -683,7 +685,7 @@ test('工作台临时脱敏规则：Gutter + 入口、即时生效、不重置�
   // 顶部规则栏展示带「临时」标识的绿色标签，数字无乘号
   const tempWrap = ruleBar.getByTestId('temp-rule-chip');
   await expect(tempWrap).toHaveCount(1);
-  await expect(tempWrap).toContainText('临时');
+  await expect(tempWrap).toContainText('Temp');
   await expect(tempWrap).toContainText('临时保密词');
   const tempBtn = tempWrap.locator('.review-tag');
   await expect(tempBtn).toHaveAttribute('aria-pressed', 'true');
@@ -693,13 +695,13 @@ test('工作台临时脱敏规则：Gutter + 入口、即时生效、不重置�
   // 4) 支持临时规则的规则级撤销与恢复，以及单条悬停撤销（含折叠视图联动）
   await tempBtn.click();
   await expect(tempBtn).toHaveAttribute('aria-pressed', 'false');
-  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 1/4 行');
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('showing 1/4 lines');
   await outputPane.getByTestId('workbench-fold-toggle').click();
   await expect(result).toContainText('内部代号 星辰绝密 需要临时脱敏');
   await outputPane.getByTestId('workbench-fold-toggle').click();
   await tempBtn.click();
   await expect(tempBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 2/4 行');
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('showing 2/4 lines');
   await expect(result).toContainText('内部代号 [TEMP_1] 需要临时脱敏');
 
   await result.locator('mark', { hasText: '[TEMP_1]' }).hover();
@@ -711,8 +713,8 @@ test('工作台临时脱敏规则：Gutter + 入口、即时生效、不重置�
 
   // 5) 编辑临时规则立即更新结果，同时保留已有撤销状态
   await tempWrap.getByTestId('temp-rule-edit').click();
-  await expect(modal.getByText('编辑临时脱敏规则')).toBeVisible();
-  await modal.getByPlaceholder(/替换文本/).fill('[TEMP_2]');
+  await expect(modal.getByText('Edit temporary redaction rule')).toBeVisible();
+  await modal.getByPlaceholder(/Replacement/).fill('[TEMP_2]');
   await modal.getByTestId('confirm-add-rule').click();
   await expect(result).toContainText('内部代号 [TEMP_2] 需要临时脱敏');
   await expect(
@@ -721,9 +723,9 @@ test('工作台临时脱敏规则：Gutter + 入口、即时生效、不重置�
 
   // 6) 新建与常规规则重叠的临时规则：临时规则优先，撤销后常规规则接替
   await addTempBtn.click();
-  await modal.getByLabel(/规则名称/).fill('临时邮箱覆盖');
-  await modal.getByPlaceholder('精确关键词原文').fill('b@example.com');
-  await modal.getByPlaceholder(/替换文本/).fill('[VIP_MAIL]');
+  await modal.getByLabel(/Rule Name/).fill('临时邮箱覆盖');
+  await modal.getByPlaceholder('Exact keyword text').fill('b@example.com');
+  await modal.getByPlaceholder(/Replacement/).fill('[VIP_MAIL]');
   await modal.getByTestId('confirm-add-rule').click();
   await expect(result).toContainText('[VIP_MAIL]');
 
@@ -736,7 +738,7 @@ test('工作台临时脱敏规则：Gutter + 入口、即时生效、不重置�
   await expect(ruleBar.getByTestId('temp-rule-chip')).toHaveCount(1);
   await tempWrap.getByTestId('temp-rule-delete').click();
   await expect(ruleBar.getByTestId('temp-rule-chip')).toHaveCount(0);
-  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('展示 1/4 行');
+  await expect(outputPane.getByTestId('workbench-fold-badge')).toContainText('showing 1/4 lines');
   await outputPane.getByTestId('workbench-fold-toggle').click();
   await expect(result).toContainText('内部代号 星辰绝密 需要临时脱敏');
   await expect(
@@ -745,9 +747,9 @@ test('工作台临时脱敏规则：Gutter + 入口、即时生效、不重置�
 
   // 8) 再次新增临时规则并验证未写入持久化存储、刷新后自动清除
   await addTempBtn.click();
-  await modal.getByLabel(/规则名称/).fill('会话规则');
-  await modal.getByPlaceholder('精确关键词原文').fill('星辰绝密');
-  await modal.getByPlaceholder(/替换文本/).fill('[SESSION]');
+  await modal.getByLabel(/Rule Name/).fill('会话规则');
+  await modal.getByPlaceholder('Exact keyword text').fill('星辰绝密');
+  await modal.getByPlaceholder(/Replacement/).fill('[SESSION]');
   await modal.getByTestId('confirm-add-rule').click();
   await expect(ruleBar.getByTestId('temp-rule-chip')).toHaveCount(1);
 
@@ -948,26 +950,28 @@ test('真实页面的稳定令牌在同一文档复用，按范围手动还原�
       expect(current).not.toBe(initial);
 
       await app.evaluate(() => chrome.runtime.sendMessage({ type: 'OPEN_WORKBENCH' }));
-      await app.getByRole('button', { name: '还原模式' }).click();
-      const selection = app.getByLabel('还原范围');
+      await app.getByRole('button', { name: 'Restore' }).click();
+      const selection = app.getByLabel('Scope');
       await selection.selectOption('current');
       await app.locator('textarea').fill(initial + ' ' + current);
-      const restore = app.getByRole('button', { name: '按范围还原' });
+      const restore = app.getByRole('button', { name: 'Restore by Scope' });
       const output = app.getByTestId('workbench-pane-output').locator('.vesper-scroll-text');
       await restore.click();
       await expect(output).toContainText(initial + ' ' + original);
-      await expect(app.getByText('1 个令牌未匹配', { exact: false })).toBeVisible();
+      await expect(app.getByText('1 token unmatched', { exact: false })).toBeVisible();
       const local = await app.evaluate(() => chrome.storage.local.get());
       expect(JSON.stringify(local)).not.toContain(original);
       expect(JSON.stringify(local)).not.toContain(current);
       await expect(page.locator('textarea')).toHaveValue(current);
 
-      await app.getByRole('button', { name: '新建还原范围' }).click();
+      await app.getByRole('button', { name: 'New Scope' }).click();
       await expect(selection.locator('optgroup option')).toHaveCount(3);
       await restore.click();
       await expect(output).toContainText(initial + ' ' + current);
-      await app.getByRole('button', { name: '清除选中范围' }).click();
-      await expect(app.getByText('此范围已过期、被清除或被回收。').last()).toBeVisible();
+      await app.getByRole('button', { name: 'Clear Selected Scope' }).click();
+      await expect(
+        app.getByText('This scope has expired, been cleared, or was evicted.').last(),
+      ).toBeVisible();
 
       const historicalIds = await selection
         .locator('optgroup option')
@@ -976,25 +980,25 @@ test('真实页面的稳定令牌在同一文档复用，按范围手动还原�
       await restore.click();
       await expect(output).toContainText(original + ' ' + current);
 
-      await app.getByRole('button', { name: '新建还原范围' }).click();
+      await app.getByRole('button', { name: 'New Scope' }).click();
       await expect(selection).toHaveValue('own');
-      await app.getByRole('button', { name: '脱敏模式' }).click();
+      await app.getByRole('button', { name: 'Redact' }).click();
       await app.locator('textarea').fill(original);
       await expect(output).toContainText(pattern);
       const ownToken = (await output.innerText()).match(pattern)![0];
       expect(ownToken).not.toBe(current);
 
-      await app.getByRole('button', { name: '还原模式' }).click();
+      await app.getByRole('button', { name: 'Restore' }).click();
       await app.locator('textarea').fill(ownToken);
       await restore.click();
       await expect(output).toContainText(ownToken);
 
-      await app.getByRole('button', { name: '脱敏模式' }).click();
+      await app.getByRole('button', { name: 'Redact' }).click();
       await expect(output).toContainText(pattern);
       const copiedToken = (await output.innerText()).match(pattern)![0];
-      await app.getByRole('button', { name: '复制结果' }).click();
-      await expect(app.getByText('已复制', { exact: true })).toBeVisible();
-      await app.getByRole('button', { name: '还原模式' }).click();
+      await app.getByRole('button', { name: 'Copy Result' }).click();
+      await expect(app.getByText('Copied', { exact: true })).toBeVisible();
+      await app.getByRole('button', { name: 'Restore' }).click();
       await app.locator('textarea').fill(copiedToken);
       await restore.click();
       await expect(output).toContainText(original);

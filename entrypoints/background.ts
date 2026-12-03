@@ -30,11 +30,13 @@ import {
   pushMapping,
   recordStats,
   saveUpdateState,
+  SETTINGS_KEY,
   stableVault,
   UPDATE_STATE_KEY,
   updateSettings,
   urlToHost,
 } from '@/src/storage';
+import { getTranslator, resolveLocale, type LocaleCode } from '@/src/i18n';
 import type { PendingRestore, SiteStateResponse, VaultMessage } from '@/src/messages';
 import type { ScopeOwner } from '@/src/storage/stable-vault';
 import { hasStableRules, stableMarkerCandidates, tokenKind } from '@/src/core/tokenization';
@@ -58,9 +60,18 @@ async function clearLegacyUpdateAlarm(): Promise<void> {
   await chrome.alarms?.clear(LEGACY_UPDATE_ALARM_NAME).catch(() => {});
 }
 
+async function getStoredLocale(): Promise<LocaleCode> {
+  const settings = await getSettings();
+  return resolveLocale(settings?.locale);
+}
+
 async function syncUpdateBadge(state?: UpdateState): Promise<void> {
   const currentVersion = chrome.runtime.getManifest().version;
-  let resolved = state ?? (await getUpdateState());
+  const [storedState, locale] = await Promise.all([
+    state ? Promise.resolve(state) : getUpdateState(),
+    getStoredLocale(),
+  ]);
+  let resolved = storedState;
   const available =
     hasAvailableUpdate(currentVersion, resolved) && Boolean(resolved?.latestVersion);
   if (!available && resolved?.latestVersion) {
@@ -68,6 +79,7 @@ async function syncUpdateBadge(state?: UpdateState): Promise<void> {
     await saveUpdateState(resolved).catch(() => {});
   }
   if (!chrome.action) return;
+  const { m, text } = getTranslator(locale);
   try {
     await chrome.action.setBadgeText({ text: available ? '1' : '' });
     if (available) {
@@ -76,11 +88,11 @@ async function syncUpdateBadge(state?: UpdateState): Promise<void> {
       await chrome.action.setBadgeTextColor?.({ color: '#ffffff' });
       await chrome.action.setTitle({
         title: ready
-          ? `Vesper · 新版本 v${resolved!.latestVersion} 已就绪，点击重启更新`
-          : `Vesper · 发现新版本 v${resolved!.latestVersion}（正在后台下载）`,
+          ? text('background.badgeUpdateReady', { version: resolved!.latestVersion! })
+          : text('background.badgeUpdateDownloading', { version: resolved!.latestVersion! }),
       });
     } else {
-      await chrome.action.setTitle({ title: 'Vesper' });
+      await chrome.action.setTitle({ title: m.background.badgeTitleDefault });
     }
   } catch {
     // 部分测试环境或受限上下文下 action badge API 可能不可用
@@ -462,14 +474,15 @@ async function getSiteState(
   const host = urlToHost(policyUrl);
   if (!host) return { status: 'unconfigured' } satisfies SiteStateResponse;
   const settings = await getSettings();
+  const locale = resolveLocale(settings?.locale);
   // 总开关关闭：仍返回站点信息供 Popup 展示，但状态为 disabled
   if (settings?.globalEnabled === false) {
     if ((settings.siteScope ?? 'list') === 'global') {
-      return { status: 'disabled' } satisfies SiteStateResponse;
+      return { status: 'disabled', locale } satisfies SiteStateResponse;
     }
     const site = await findSiteByUrl(policyUrl);
     return (
-      site ? { status: 'disabled', site } : { status: 'unconfigured' }
+      site ? { status: 'disabled', site, locale } : { status: 'unconfigured', locale }
     ) satisfies SiteStateResponse;
   }
   const scope = settings?.siteScope ?? 'list';
@@ -481,16 +494,17 @@ async function getSiteState(
         hostMatches(host, eh) || (editorFrame && hostMatches(urlToHost(ANTIGRAVITY_EDITOR), eh)),
     );
     if (excluded) {
-      return { status: 'disabled' } satisfies SiteStateResponse;
+      return { status: 'disabled', locale } satisfies SiteStateResponse;
     }
     // 需 *://*/* 已授权
     const granted = await chrome.permissions.contains({ origins: ['*://*/*'] });
-    if (!granted) return { status: 'no-permission' } satisfies SiteStateResponse;
+    if (!granted) return { status: 'no-permission', locale } satisfies SiteStateResponse;
     const scheme = await getActiveScheme();
     if (!scheme || !scheme.enabled) {
       return {
         status: 'disabled',
         ...(scheme ? { scheme } : {}),
+        locale,
       } satisfies SiteStateResponse;
     }
     // 全局模式无具体站点，构造虚拟站点（拦截模式跟随用户配置）；scheme 用当前方案
@@ -514,19 +528,20 @@ async function getSiteState(
       },
       scheme,
       showPasteTextPreview: Boolean(settings?.showPasteTextPreview),
+      locale,
     } satisfies SiteStateResponse;
   }
 
   // list 模式：按 URL 命中的站点规则判定
   const site = await findSiteByUrl(policyUrl);
-  if (!site) return { status: 'unconfigured' } satisfies SiteStateResponse;
-  if (!site.enabled) return { status: 'disabled', site } satisfies SiteStateResponse;
+  if (!site) return { status: 'unconfigured', locale } satisfies SiteStateResponse;
+  if (!site.enabled) return { status: 'disabled', site, locale } satisfies SiteStateResponse;
   const siteOrigins = hostToOrigins(site.host);
   if (policyUrl.startsWith(ANTIGRAVITY_ORIGIN + '/')) {
     siteOrigins.push(ANTIGRAVITY_EDITOR_PERMISSION);
   }
   const granted = await chrome.permissions.contains({ origins: siteOrigins });
-  if (!granted) return { status: 'no-permission', site } satisfies SiteStateResponse;
+  if (!granted) return { status: 'no-permission', site, locale } satisfies SiteStateResponse;
   const schemes = await getSchemes();
   const scheme =
     // schemeId 为空 = 跟随当前方案（Popup 切换即生效）；
@@ -540,6 +555,7 @@ async function getSiteState(
       status: 'disabled',
       site,
       ...(scheme ? { scheme } : {}),
+      locale,
     } satisfies SiteStateResponse;
   }
   if (installGuard && sender.tab?.id != null) {
@@ -556,6 +572,7 @@ async function getSiteState(
     site,
     scheme,
     showPasteTextPreview: Boolean(settings?.showPasteTextPreview),
+    locale,
   } satisfies SiteStateResponse;
 }
 
@@ -576,7 +593,8 @@ async function handleRestoreSelection(
     await openWorkbench(page ?? null);
     return;
   }
-  const last = await getLatestMapping();
+  const [last, locale] = await Promise.all([getLatestMapping(), getStoredLocale()]);
+  const { m, dir } = getTranslator(locale);
   const restored = restore(text, last?.mapping ?? {});
   const changed = restored !== text;
   await chrome.scripting
@@ -587,6 +605,11 @@ async function handleRestoreSelection(
         changed: boolean;
         logoViewBox: string;
         logoPaths: readonly string[];
+        dir: string;
+        locale: string;
+        tipCopied: string;
+        tipCopyFailed: string;
+        tipNoMatch: string;
       }) => {
         const copied =
           payload.changed &&
@@ -597,6 +620,8 @@ async function handleRestoreSelection(
         document.getElementById('vesper-restore-tip')?.remove();
         const tip = document.createElement('div');
         tip.id = 'vesper-restore-tip';
+        tip.dir = payload.dir;
+        tip.lang = payload.locale;
         const svgNs = 'http://www.w3.org/2000/svg';
         const svg = document.createElementNS(svgNs, 'svg');
         svg.setAttribute('viewBox', payload.logoViewBox);
@@ -612,12 +637,12 @@ async function handleRestoreSelection(
         }
         const msg = payload.changed
           ? copied
-            ? 'Vesper 已还原并复制'
-            : '已还原，但写入剪贴板失败'
-          : '未检测到可还原的占位符（请先用 Vesper 脱敏）';
+            ? payload.tipCopied
+            : payload.tipCopyFailed
+          : payload.tipNoMatch;
         tip.append(svg, document.createTextNode(msg));
         tip.style.cssText =
-          'position:fixed;top:16px;right:16px;z-index:2147483647;display:inline-flex;align-items:center;gap:6px;background:#111111;color:#ffffff;padding:10px 14px;border-radius:8px;font:13px -apple-system,"PingFang SC",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.2);';
+          'position:fixed;top:16px;right:16px;z-index:2147483647;display:inline-flex;align-items:center;gap:6px;background:#111111;color:#ffffff;padding:10px 14px;border-radius:8px;font:13px -apple-system,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.2);';
         document.documentElement.appendChild(tip);
         setTimeout(() => tip.remove(), 2500);
       },
@@ -627,6 +652,11 @@ async function handleRestoreSelection(
           changed,
           logoViewBox: VESPER_LOGO_VIEWBOX,
           logoPaths: [...VESPER_LOGO_PATHS],
+          dir,
+          locale,
+          tipCopied: m.background.restoreTipCopied,
+          tipCopyFailed: m.background.restoreTipCopyFailed,
+          tipNoMatch: m.background.restoreTipNoMatch,
         },
       ],
     })
@@ -645,18 +675,30 @@ async function handleRestoreSelection(
 let menuQueue: Promise<void> = Promise.resolve();
 
 function createMenusOnce(): Promise<void> {
-  const items: chrome.contextMenus.CreateProperties[] = [
-    { id: 'vesper-open-workbench', title: '打开 Vesper 工作台', contexts: ['action', 'page'] },
-    { id: 'vesper-open-sidepanel', title: '打开 Vesper 侧边栏', contexts: ['action', 'page'] },
-    {
-      id: 'vesper-desensitize-selection',
-      title: '用 Vesper 脱敏选中文本',
-      contexts: ['selection'],
-    },
-    { id: 'vesper-restore-selection', title: '用 Vesper 还原选中文本', contexts: ['selection'] },
-  ];
-
   return (async () => {
+    const { m } = getTranslator(await getStoredLocale());
+    const items: chrome.contextMenus.CreateProperties[] = [
+      {
+        id: 'vesper-open-workbench',
+        title: m.background.menuOpenWorkbench,
+        contexts: ['action', 'page'],
+      },
+      {
+        id: 'vesper-open-sidepanel',
+        title: m.background.menuOpenSidepanel,
+        contexts: ['action', 'page'],
+      },
+      {
+        id: 'vesper-desensitize-selection',
+        title: m.background.menuDesensitizeSelection,
+        contexts: ['selection'],
+      },
+      {
+        id: 'vesper-restore-selection',
+        title: m.background.menuRestoreSelection,
+        contexts: ['selection'],
+      },
+    ];
     try {
       await chrome.contextMenus.removeAll();
     } catch {
@@ -669,7 +711,7 @@ function createMenusOnce(): Promise<void> {
           if (err) {
             // 重复 id 属可恢复状态（并发/旧实例残留）：改成更新标题即可
             if (!/duplicate/i.test(err.message ?? '')) {
-              console.warn('[Vesper] 右键菜单创建失败:', err.message);
+              console.warn('[Vesper] Failed to create context menu item:', err.message);
             } else if (item.id) {
               void chrome.contextMenus
                 .update(item.id, { title: item.title })
@@ -685,7 +727,7 @@ function createMenusOnce(): Promise<void> {
 
 function setupContextMenus(): Promise<void> {
   menuQueue = menuQueue.then(createMenusOnce).catch((err) => {
-    console.warn('[Vesper] 右键菜单初始化失败:', (err as Error)?.message ?? err);
+    console.warn('[Vesper] Failed to initialize context menus:', (err as Error)?.message ?? err);
   });
   return menuQueue;
 }
@@ -695,7 +737,7 @@ let syncQueue: Promise<void> = Promise.resolve();
 function syncContentScriptRegistrations(): Promise<void> {
   syncQueue = syncQueue
     .then(doSyncRegistrations)
-    .catch(() => console.warn('[Vesper] 内容脚本同步失败'));
+    .catch(() => console.warn('[Vesper] Failed to sync content scripts'));
   return syncQueue;
 }
 
@@ -783,7 +825,7 @@ async function doSyncRegistrations(): Promise<void> {
       await chrome.scripting.registerContentScripts([script]);
       if (script.id === 'vesper-antigravity-editor') activateRemote = true;
     } catch {
-      console.warn('[Vesper] 站点内容脚本注册失败');
+      console.warn('[Vesper] Failed to register site content scripts');
     }
   }
   // Registering at document_start only covers future navigations. Activate frames
@@ -832,7 +874,7 @@ export default defineBackground(() => {
         }),
       ]),
     )
-    .catch(() => console.warn('[Vesper] 初始化失败'));
+    .catch(() => console.warn('[Vesper] Initialization failed'));
 
   // Chrome 应用商店在后台下载完新版本并待重启时触发
   chrome.runtime.onUpdateAvailable?.addListener((details) => {
@@ -866,8 +908,21 @@ export default defineBackground(() => {
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[UPDATE_STATE_KEY]) {
+    if (area !== 'local') return;
+    if (changes[UPDATE_STATE_KEY]) {
       void syncUpdateBadge(changes[UPDATE_STATE_KEY].newValue as UpdateState | undefined);
+    }
+    if (changes[SETTINGS_KEY]) {
+      const oldLocale = resolveLocale(
+        (changes[SETTINGS_KEY].oldValue as { locale?: unknown } | undefined)?.locale,
+      );
+      const newLocale = resolveLocale(
+        (changes[SETTINGS_KEY].newValue as { locale?: unknown } | undefined)?.locale,
+      );
+      if (oldLocale !== newLocale) {
+        void setupContextMenus();
+        void syncUpdateBadge();
+      }
     }
   });
 

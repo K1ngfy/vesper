@@ -22,7 +22,7 @@ import {
   urlToHost,
 } from '@/src/storage';
 import { genId, normalizeHost } from '@/src/core/presets';
-import { t } from '@/src/i18n';
+import { useI18n } from '@/src/i18n';
 import { ANTIGRAVITY_ORIGIN } from '@/src/core/antigravity';
 import Toggle from '@/src/ui/Toggle';
 import VesperLogo from '@/src/ui/VesperLogo';
@@ -35,6 +35,7 @@ const STATUS_CLS: Record<string, string> = {
 };
 
 export default function App() {
+  const { m, text, pluralMessage, formatNumber, schemeDisplayName } = useI18n('popupTitle');
   const [globalEnabled, setGlobalEnabled] = useState(true);
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [schemeId, setSchemeId] = useState('');
@@ -263,14 +264,14 @@ export default function App() {
   const statusText =
     statusKey === 'enabled'
       ? // 同时显示实际生效的拦截方案，所见即所得（跟随当前方案或显式绑定）
-        `${t.popup.siteEnabled}${siteState?.scheme ? ` · ${siteState.scheme.name}` : ''}`
+        `${m.popup.siteEnabled}${siteState?.scheme ? ` · ${schemeDisplayName(siteState.scheme)}` : ''}`
       : statusKey === 'disabled'
-        ? t.popup.siteDisabled
+        ? m.popup.siteDisabled
         : statusKey === 'no-permission'
           ? scope === 'global'
-            ? t.popup.globalNoPermission
-            : t.popup.siteNoPermission
-          : t.popup.siteUnconfigured;
+            ? m.popup.globalNoPermission
+            : m.popup.siteNoPermission
+          : m.popup.siteUnconfigured;
 
   // 渐进授权按钮：总开关开启时，list 模式下未配置/无权限/站点未启用可一键启用当前站点；
   // global 模式下无 *://*/* 权限可一键开启全局拦截。
@@ -286,37 +287,37 @@ export default function App() {
   const modeLabel =
     siteState?.site &&
     {
-      preview: t.options.modePreview,
-      auto: t.options.modeAuto,
-      'warn-only': t.options.modeWarnOnly,
+      preview: m.options.modePreview,
+      auto: m.options.modeAuto,
+      'warn-only': m.options.modeWarnOnly,
     }[siteState.site.mode];
   const showEnableButton = canEnableHere || canEnableGlobal;
   const enableLabel = busy
-    ? t.popup.enabling
+    ? m.popup.enabling
     : canEnableGlobal
-      ? t.popup.enableGlobal
-      : t.popup.enableHere;
+      ? m.popup.enableGlobal
+      : m.popup.enableHere;
   const onEnable = canEnableGlobal ? enableGlobal : enableCurrentSite;
 
   return (
-    <div className="w-72 p-4" style={{ background: 'var(--vesper-bg-2)' }}>
-      <div className="mb-1 flex items-center justify-between">
+    <div className="w-80 p-4" style={{ background: 'var(--vesper-bg-2)' }}>
+      <div className="mb-1 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-base font-bold">
           <VesperLogo size={20} />
-          <span>{t.appName}</span>
+          <span>{m.appName}</span>
         </span>
         <div className="flex items-center gap-1.5 text-xs text-[var(--vesper-text-dim)]">
           <span className="cursor-pointer" onClick={() => void toggleGlobal()}>
-            {t.popup.globalSwitch}
+            {m.popup.globalSwitch}
           </span>
           <Toggle
             checked={globalEnabled}
             onChange={() => void toggleGlobal()}
-            title={globalEnabled ? t.common.disable : t.common.enable}
+            title={globalEnabled ? m.common.disable : m.common.enable}
           />
         </div>
       </div>
-      <div className="mb-3 text-[11px] text-[var(--vesper-text-dim)]">{t.slogan}</div>
+      <div className="mb-3 text-[11px] text-[var(--vesper-text-dim)]">{m.slogan}</div>
 
       {hasUpdate && updateState?.latestVersion && (
         <div
@@ -327,8 +328,8 @@ export default function App() {
             <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500" />
             <span>
               {updateReady
-                ? t.options.updateReadyText(updateState.latestVersion)
-                : t.options.updateDownloadingText(updateState.latestVersion)}
+                ? text('options.updateReadyText', { version: updateState.latestVersion })
+                : text('options.updateDownloadingText', { version: updateState.latestVersion })}
             </span>
           </div>
           {updateReady && (
@@ -338,14 +339,14 @@ export default function App() {
               onClick={() => chrome.runtime.reload()}
               className="mt-2 w-full rounded bg-black px-2 py-1 text-[11px] font-medium text-white hover:bg-neutral-800"
             >
-              {t.options.restartToUpdate}
+              {m.options.restartToUpdate}
             </button>
           )}
         </div>
       )}
 
       <div className="mb-3">
-        <div className="mb-1 text-xs text-[var(--vesper-text-dim)]">{t.popup.activeScheme}</div>
+        <div className="mb-1 text-xs text-[var(--vesper-text-dim)]">{m.popup.activeScheme}</div>
         <select
           className="w-full rounded-md border border-[var(--vesper-border)] bg-[#ffffff] px-2 py-1.5 text-sm"
           value={schemeId}
@@ -353,17 +354,17 @@ export default function App() {
         >
           {schemes.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name}
-              {s.isDefault ? `（${t.common.defaultTag}）` : ''}
-              {!s.enabled ? `（${t.common.disabled}）` : ''}
+              {schemeDisplayName(s)}
+              {s.isDefault ? ` (${m.common.defaultTag})` : ''}
+              {!s.enabled ? ` (${m.common.disabled})` : ''}
             </option>
           ))}
         </select>
       </div>
 
-      <div className="mb-2 flex items-center justify-between rounded-md border border-[var(--vesper-border)] px-3 py-2 text-xs">
-        <span className="text-[var(--vesper-text-dim)]">{t.popup.siteState}</span>
-        <span className={STATUS_CLS[statusKey]}>
+      <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-[var(--vesper-border)] px-3 py-2 text-xs">
+        <span className="shrink-0 text-[var(--vesper-text-dim)]">{m.popup.siteState}</span>
+        <span className={`truncate text-end ${STATUS_CLS[statusKey]}`}>
           {statusText}
           {statusKey === 'enabled' && modeLabel && ` · ${modeLabel}`}
         </span>
@@ -384,24 +385,24 @@ export default function App() {
           className="rounded-md bg-[var(--vesper-accent)] px-2 py-2 font-medium text-white hover:brightness-110"
           onClick={() => void sendMessage({ type: 'OPEN_WORKBENCH' })}
         >
-          {t.popup.openWorkbench}
+          {m.popup.openWorkbench}
         </button>
         <button
           className="relative rounded-md border border-[var(--vesper-border)] px-2 py-2 hover:border-[var(--vesper-accent)]"
           onClick={() => void chrome.runtime.openOptionsPage()}
         >
-          {t.popup.openOptions}
+          {m.popup.openOptions}
           {hasUpdate && (
             <span
               data-testid="popup-update-dot"
               title={
                 updateState?.latestVersion
                   ? updateReady
-                    ? t.options.updateReadyText(updateState.latestVersion)
-                    : t.options.updateAvailableText(updateState.latestVersion)
-                  : t.options.updateAvailableBadge
+                    ? text('options.updateReadyText', { version: updateState.latestVersion })
+                    : text('options.updateAvailableText', { version: updateState.latestVersion })
+                  : m.options.updateAvailableBadge
               }
-              aria-label={t.options.updateAvailableBadge}
+              aria-label={m.options.updateAvailableBadge}
               className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-red-500"
             />
           )}
@@ -410,7 +411,7 @@ export default function App() {
           className="rounded-md border border-[var(--vesper-border)] px-2 py-2 hover:border-[var(--vesper-accent)]"
           onClick={() => void openSidePanel()}
         >
-          {t.popup.openSidePanel}
+          {m.popup.openSidePanel}
         </button>
       </div>
 
@@ -418,19 +419,21 @@ export default function App() {
         {enableStats ? (
           <button
             type="button"
-            title={t.popup.viewStats}
+            title={m.popup.viewStats}
             onClick={() =>
               void chrome.tabs.create({ url: chrome.runtime.getURL('options.html#stats') })
             }
             className="hover:text-[var(--vesper-text)] hover:underline"
           >
-            {t.popup.todayCount} <span className="text-[var(--vesper-accent)]">{count}</span>{' '}
-            {t.popup.times}
+            {m.popup.todayCount}{' '}
+            <span className="text-[var(--vesper-accent)]">{formatNumber(count)}</span>{' '}
+            {pluralMessage(m.popup.times, count)}
           </button>
         ) : (
           <>
-            {t.popup.todayCount} <span className="text-[var(--vesper-accent)]">{count}</span>{' '}
-            {t.popup.times}
+            {m.popup.todayCount}{' '}
+            <span className="text-[var(--vesper-accent)]">{formatNumber(count)}</span>{' '}
+            {pluralMessage(m.popup.times, count)}
           </>
         )}
       </div>

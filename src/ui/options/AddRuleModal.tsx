@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { DETECTORS } from '../../core/detectors';
 import { genId } from '../../core/presets';
 import type { Rule, RuleType } from '../../core/types';
-import { t } from '../../i18n';
+import { useI18n, type Messages } from '../../i18n';
 import RuleForm from './RuleForm';
 
 export type ModalRuleKind = RuleType | 'quickWord';
@@ -74,33 +74,26 @@ function cloneRule(rule: Rule): Rule {
 }
 
 /** 确认前校验：返回错误文案或 null */
-function validate(rule: Rule): string | null {
-  if (!rule.name.trim()) return t.options.errNameRequired;
-  if (rule.type !== 'builtin' && !rule.pattern.trim()) return t.options.errPatternRequired;
+function validate(rule: Rule, opts: Messages['options']): string | null {
+  if (!rule.name.trim()) return opts.errNameRequired;
+  if (rule.type !== 'builtin' && !rule.pattern.trim()) return opts.errPatternRequired;
   if (rule.type === 'regex') {
     try {
       let flags = rule.regexFlags ?? 'g';
       if (!flags.includes('g')) flags += 'g';
       new RegExp(rule.pattern, flags);
     } catch (err) {
-      return `${t.options.errRegexInvalid}${(err as Error).message}`;
+      return `${opts.errRegexInvalid}${(err as Error).message}`;
     }
   }
   if (rule.mode === 'fixed' && !rule.replacement.trim()) {
-    return t.options.errReplacementRequired;
+    return opts.errReplacementRequired;
   }
   if (rule.mode === 'numbered' && !rule.replacement.trim()) {
-    return t.options.errReplacementRequired;
+    return opts.errReplacementRequired;
   }
   return null;
 }
-
-const TYPE_OPTIONS: { value: ModalRuleKind; label: string }[] = [
-  { value: 'keyword', label: t.options.ruleTypeKeyword },
-  { value: 'regex', label: t.options.ruleTypeRegex },
-  { value: 'builtin', label: t.options.ruleTypeBuiltin },
-  { value: 'quickWord', label: t.options.ruleTypeQuickWord },
-];
 
 export default function AddRuleModal({
   initialType,
@@ -112,31 +105,47 @@ export default function AddRuleModal({
   onConfirm,
   onCancel,
 }: Props) {
+  const { m, detectorName } = useI18n();
   const isEdit = initialRule != null;
-  const [initialDraft] = useState<Rule>(() =>
-    initialRule ? cloneRule(initialRule) : makeDraft(initialType ?? 'keyword'),
-  );
+  const [initialDraft] = useState<Rule>(() => {
+    if (initialRule) return cloneRule(initialRule);
+    const draft = makeDraft(initialType ?? 'keyword');
+    if (draft.type === 'builtin') {
+      draft.name = detectorName(draft.pattern) ?? draft.name;
+    }
+    return draft;
+  });
   const [draft, setDraft] = useState<Rule>(() => cloneRule(initialDraft));
   const [touched, setTouched] = useState(false);
-  const error = validate(draft);
+  const error = validate(draft, m.options);
   const isDirty = JSON.stringify(draft) !== JSON.stringify(initialDraft);
+
+  const typeOptions: { value: ModalRuleKind; label: string }[] = [
+    { value: 'keyword', label: m.options.ruleTypeKeyword },
+    { value: 'regex', label: m.options.ruleTypeRegex },
+    { value: 'builtin', label: m.options.ruleTypeBuiltin },
+    { value: 'quickWord', label: m.options.ruleTypeQuickWord },
+  ];
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
-      if (!isDirty || window.confirm(t.options.closeUnsavedConfirm)) {
+      if (!isDirty || window.confirm(m.options.closeUnsavedConfirm)) {
         onCancel();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDirty, onCancel]);
+  }, [isDirty, onCancel, m.options.closeUnsavedConfirm]);
 
   function switchType(kind: ModalRuleKind) {
     if (ruleKind(draft) === kind) return;
     setDraft((prev) => {
       const next = makeDraft(kind);
+      if (next.type === 'builtin') {
+        next.name = detectorName(next.pattern) ?? next.name;
+      }
       if (kind === 'quickWord') {
         const keyword = prev.type === 'keyword' ? prev.pattern : '';
         return {
@@ -152,7 +161,7 @@ export default function AddRuleModal({
       // 保留原 ID、启停状态与用户自定义名称
       const prevDefaultName =
         prev.type === 'builtin'
-          ? DETECTORS[prev.pattern as keyof typeof DETECTORS]?.name
+          ? (detectorName(prev.pattern) ?? DETECTORS[prev.pattern as keyof typeof DETECTORS]?.name)
           : prev.quickWord
             ? prev.pattern.trim()
             : undefined;
@@ -161,7 +170,7 @@ export default function AddRuleModal({
     });
   }
 
-  const title = customTitle ?? (isEdit ? t.options.editRuleTitle : t.options.addRuleTitle);
+  const title = customTitle ?? (isEdit ? m.options.editRuleTitle : m.options.addRuleTitle);
 
   return (
     <div
@@ -179,8 +188,8 @@ export default function AddRuleModal({
         {/* 弹窗头部 */}
         <div className="flex items-center gap-3 border-b border-[var(--vesper-border)] px-5 py-3.5">
           <span className="text-base font-semibold text-black">{title}</span>
-          <div className="ml-auto flex gap-1 text-xs">
-            {TYPE_OPTIONS.map(({ value, label }) => (
+          <div className="ms-auto flex flex-wrap gap-1 text-xs">
+            {typeOptions.map(({ value, label }) => (
               <button
                 key={value}
                 type="button"
@@ -197,8 +206,8 @@ export default function AddRuleModal({
           </div>
           <button
             type="button"
-            aria-label={t.options.closeModal}
-            title={t.options.closeModal}
+            aria-label={m.options.closeModal}
+            title={m.options.closeModal}
             className="rounded-md p-1 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-black"
             onClick={onCancel}
           >
@@ -229,7 +238,7 @@ export default function AddRuleModal({
             rule={draft}
             onChange={setDraft}
             showTest={showTest}
-            nameError={touched && !draft.name.trim() ? t.options.errNameRequired : undefined}
+            nameError={touched && !draft.name.trim() ? m.options.errNameRequired : undefined}
           />
         </div>
 
@@ -244,7 +253,7 @@ export default function AddRuleModal({
                 className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm text-neutral-600 hover:border-red-500 hover:text-red-600"
                 onClick={onDelete}
               >
-                {t.common.delete}
+                {m.common.delete}
               </button>
             )}
             <button
@@ -252,7 +261,7 @@ export default function AddRuleModal({
               className="rounded-md border border-[var(--vesper-border)] bg-white px-4 py-1.5 text-sm hover:border-black"
               onClick={onCancel}
             >
-              {t.common.cancel}
+              {m.common.cancel}
             </button>
             <button
               type="button"
@@ -263,7 +272,7 @@ export default function AddRuleModal({
                 if (!error) onConfirm({ ...draft, name: draft.name.trim() });
               }}
             >
-              {isEdit ? t.common.save : t.common.add}
+              {isEdit ? m.common.save : m.common.add}
             </button>
           </div>
         </div>

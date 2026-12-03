@@ -21,7 +21,7 @@ import {
   type MappingRecord,
   type Settings,
 } from '../storage';
-import { t } from '../i18n';
+import { useI18n } from '../i18n';
 import { startEngineJob } from '../core/worker-job';
 import VesperLogo from './VesperLogo';
 import { RedactionReview, type ReviewSnapshot } from '../core/redaction-review';
@@ -152,6 +152,8 @@ export interface WorkbenchAppProps {
 }
 
 export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProps = {}) {
+  const { locale, m, text, pluralMessage, formatNumber, ruleDisplayName, schemeDisplayName } =
+    useI18n(layout === 'vertical' ? 'sidepanelTitle' : 'workbenchTitle');
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 560px)').matches);
   const isVertical = layout === 'vertical' || narrow;
   const [schemes, setSchemes] = useState<Scheme[]>([]);
@@ -515,7 +517,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         scheme: effectiveScheme,
         result: { output: input, hits: [], mapping: {}, durationMs: 0 },
       });
-      showNotice(t.workbench.schemeDisabledHint);
+      showNotice(m.workbench.schemeDisabledHint);
       return;
     }
     const tempChanged = lastTempRulesRef.current !== tempRules;
@@ -546,7 +548,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         setCompleted({ input, scheme: effectiveScheme, result, scopeId: scope?.id });
         showNotice('');
       } catch {
-        if (!cancelled) showNotice('脱敏未完成，请检查规则或缩短文本后重试。');
+        if (!cancelled) showNotice(m.workbench.desensitizeFailed);
       }
     }, delay);
     return () => {
@@ -657,7 +659,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       if (!response) throw new Error('scope-restore-unavailable');
       if (restoreRequest.current === request) setScopedResult({ id, text, response });
     } catch {
-      if (restoreRequest.current === request) showNotice(t.workbench.scopeRestoreFailed, 3000);
+      if (restoreRequest.current === request) showNotice(m.workbench.scopeRestoreFailed, 3000);
     } finally {
       if (restoreRequest.current === request) setScopeBusy(false);
     }
@@ -673,7 +675,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       setScopeSelection(pageScopeId ? 'current' : 'own');
       setScopeRevision((value) => value + 1);
     } catch {
-      showNotice(t.workbench.scopeNewFailed, 3000);
+      showNotice(m.workbench.scopeNewFailed, 3000);
     }
   }
 
@@ -688,7 +690,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       setCompleted(null);
       setScopeRevision((value) => value + 1);
     } catch {
-      showNotice(t.workbench.scopeClearFailed, 3000);
+      showNotice(m.workbench.scopeClearFailed, 3000);
     }
   }
 
@@ -713,7 +715,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         }).catch(() => {});
       }
     } catch {
-      showNotice(t.workbench.scopeSaveFailed, 3000);
+      showNotice(m.workbench.scopeSaveFailed, 3000);
       setCompleted(null);
       setScopeRevision((value) => value + 1);
     } finally {
@@ -721,13 +723,13 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
     }
   }
 
-  async function copyText(text: string): Promise<boolean> {
+  async function copyText(str: string): Promise<boolean> {
     try {
-      await navigator.clipboard.writeText(text);
-      showNotice(t.common.copied, 1500);
+      await navigator.clipboard.writeText(str);
+      showNotice(m.common.copied, 1500);
       return true;
     } catch {
-      showNotice('复制失败', 2000);
+      showNotice(m.common.copyFailed, 2000);
       return false;
     }
   }
@@ -735,23 +737,38 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
   function importFile(file: File) {
     const okExt = FILE_EXTS.some((ext) => file.name.toLowerCase().endsWith(ext));
     if (!okExt) {
-      showNotice(t.workbench.fileTypeUnsupported);
+      showNotice(m.workbench.fileTypeUnsupported);
       return;
     }
     if (file.size > MAX_FILE_SIZE) {
-      showNotice(t.workbench.fileTooLarge);
+      showNotice(m.workbench.fileTooLarge);
       return;
     }
     const reader = new FileReader();
     reader.onload = () => setInput(String(reader.result ?? ''));
-    reader.onerror = () => showNotice('读取文件失败');
+    reader.onerror = () => showNotice(m.workbench.fileReadFailed);
     reader.readAsText(file);
   }
+
+  const ruleById = useMemo(() => {
+    const active =
+      schemes.find((s) => s.id === schemeId) ?? schemes.find((s) => s.isDefault) ?? schemes[0];
+    return new Map(
+      [...(completed?.scheme.rules ?? []), ...(active?.rules ?? []), ...tempRules].map((r) => [
+        r.id,
+        r,
+      ]),
+    );
+  }, [completed?.scheme.rules, schemes, schemeId, tempRules]);
 
   const desensitizeRegions = useMemo(() => {
     if (!review) {
       return { allSpans: [] as GutterSpan[], marks: [] as HighlightRegion[] };
     }
+    const resolveHitName = (ruleId: string, fallback?: string) => {
+      const def = ruleById.get(ruleId);
+      return def ? ruleDisplayName(def) : fallback?.trim() || m.options.ruleUnnamed;
+    };
     const ids = new Map<number, number>();
     for (const [id, hits] of review.active) {
       for (const hit of hits) ids.set(hit.sourceIndex, id);
@@ -766,7 +783,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               text: hit.replaced,
               original: hit.original,
               ruleId: hit.ruleId,
-              ruleName: hit.ruleName?.trim() || t.options.ruleUnnamed,
+              ruleName: resolveHitName(hit.ruleId, hit.ruleName),
               enabled: true,
             },
           ]
@@ -805,7 +822,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
           text: hit.original,
           original: hit.original,
           ruleId: hit.ruleId,
-          ruleName: hit.ruleName?.trim() || t.options.ruleUnnamed,
+          ruleName: resolveHitName(hit.ruleId, hit.ruleName),
           enabled: false,
         });
       }
@@ -817,7 +834,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       status: region.enabled ? 'redacted' : 'revoked',
     }));
     return { allSpans, marks: allRegions.slice(0, HIGHLIGHT_LIMIT) };
-  }, [review, revision]);
+  }, [review, revision, ruleById, ruleDisplayName, m.options.ruleUnnamed]);
 
   const activeCountByRule = useMemo(() => {
     const counts = new Map<string, number>();
@@ -904,7 +921,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       if (cursor < sliceEnd) parts.push(fullOutput.slice(cursor, sliceEnd));
       return parts;
     },
-    [desensitizeRegions.marks, fullOutput, openHoverAction, scheduleHoverClose],
+    [desensitizeRegions.marks, fullOutput, openHoverAction, scheduleHoverClose, locale],
   );
 
   const renderRestoreSlice = useCallback(
@@ -952,7 +969,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
             setFolded(false);
           }}
         >
-          ··· {t.workbench.foldedGap(block.hiddenLines)} ···
+          ··· {pluralMessage(m.workbench.foldedGap, block.hiddenLines)} ···
         </button>
       ) : (
         <div key={`grp-${block.group.startLine}`} className="vesper-fold-group">
@@ -960,7 +977,15 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         </div>
       ),
     );
-  }, [review, isFolded, fullOutput.length, foldPlan.blocks, renderDesensitizeSlice]);
+  }, [
+    review,
+    isFolded,
+    fullOutput.length,
+    foldPlan.blocks,
+    renderDesensitizeSlice,
+    pluralMessage,
+    m.workbench.foldedGap,
+  ]);
 
   const restoredHighlighted = useMemo(() => {
     if (!isFolded) return renderRestoreSlice(0, fullOutput.length);
@@ -974,7 +999,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
           className="vesper-fold-gap"
           onClick={() => setFolded(false)}
         >
-          ··· {t.workbench.foldedGap(block.hiddenLines)} ···
+          ··· {pluralMessage(m.workbench.foldedGap, block.hiddenLines)} ···
         </button>
       ) : (
         <div key={`rgrp-${block.group.startLine}`} className="vesper-fold-group">
@@ -982,7 +1007,14 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         </div>
       ),
     );
-  }, [isFolded, fullOutput.length, foldPlan.blocks, renderRestoreSlice]);
+  }, [
+    isFolded,
+    fullOutput.length,
+    foldPlan.blocks,
+    renderRestoreSlice,
+    pluralMessage,
+    m.workbench.foldedGap,
+  ]);
 
   const edits = useMemo(() => {
     if (mode === 'desensitize') {
@@ -1049,14 +1081,14 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         aria-pressed={mode === 'desensitize'}
         onClick={() => setMode('desensitize')}
       >
-        {t.workbench.desensitizeMode}
+        {m.workbench.desensitizeMode}
       </button>
       <button
         className={`rounded-md px-3 py-1 ${mode === 'restore' ? 'bg-[var(--vesper-accent)] text-white' : 'border border-[var(--vesper-border)]'}`}
         aria-pressed={mode === 'restore'}
         onClick={() => setMode('restore')}
       >
-        {t.workbench.restoreMode}
+        {m.workbench.restoreMode}
       </button>
     </div>
   );
@@ -1071,7 +1103,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
       >
         <span className="inline-flex shrink-0 items-center gap-1.5 text-lg font-bold">
           <VesperLogo size={22} />
-          <span>{t.appName}</span>
+          <span>{m.appName}</span>
         </span>
         <select
           className={`rounded-md border border-[var(--vesper-border)] bg-[#ffffff] px-2 py-1 text-sm ${
@@ -1085,9 +1117,9 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         >
           {schemes.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name}
-              {s.isDefault ? `（${t.common.defaultTag}）` : ''}
-              {!s.enabled ? `（${t.common.disabled}）` : ''}
+              {schemeDisplayName(s)}
+              {s.isDefault ? ` (${m.common.defaultTag})` : ''}
+              {!s.enabled ? ` (${m.common.disabled})` : ''}
             </option>
           ))}
         </select>
@@ -1099,11 +1131,11 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
             <div
               data-testid="workbench-rule-bar"
               role="region"
-              aria-label={t.workbench.matchedRules}
+              aria-label={m.workbench.matchedRules}
               className="vesper-rule-bar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--vesper-border)] bg-neutral-50/70 px-3 py-1.5 text-xs"
             >
               <span className="shrink-0 text-[11px] font-medium text-[var(--vesper-text-dim)]">
-                {t.workbench.matchedRules}
+                {m.workbench.matchedRules}
               </span>
               <div className="flex shrink-0 items-center gap-1.5">
                 {tempRules.map((tempRule) => {
@@ -1114,14 +1146,15 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                       ? !review.disabledRules.has(tempRule.id)
                       : !disabledTempIds.has(tempRule.id);
                   const activeCount = activeCountByRule.get(tempRule.id) ?? 0;
-                  const name = resolveRuleName(tempRule);
-                  const hint = enabled
-                    ? t.workbench.ruleChipDisableHint(name)
-                    : t.workbench.ruleChipEnableHint(name);
+                  const name = ruleDisplayName(tempRule);
+                  const hint = text(
+                    enabled ? 'workbench.ruleChipDisableHint' : 'workbench.ruleChipEnableHint',
+                    { name },
+                  );
                   const countText =
                     totalCount > 0 && enabled && activeCount < totalCount
-                      ? `${activeCount}/${totalCount}`
-                      : String(totalCount);
+                      ? `${formatNumber(activeCount)}/${formatNumber(totalCount)}`
+                      : formatNumber(totalCount);
                   return (
                     <div
                       key={tempRule.id}
@@ -1139,7 +1172,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                         onClick={() => toggleTempRule(tempRule.id)}
                       >
                         <span className="vesper-rule-chip-temp-tag">
-                          {t.workbench.tempRuleBadge}
+                          {m.workbench.tempRuleBadge}
                         </span>
                         <span className="vesper-rule-chip-name">{name}</span>
                         <span className="vesper-rule-chip-count">{countText}</span>
@@ -1149,8 +1182,8 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                           type="button"
                           data-testid="temp-rule-edit"
                           className="vesper-temp-chip-action"
-                          title={t.workbench.editTempRule}
-                          aria-label={`${t.workbench.editTempRule} · ${name}`}
+                          title={m.workbench.editTempRule}
+                          aria-label={`${m.workbench.editTempRule} · ${name}`}
                           onClick={() => {
                             setHoverAction(null);
                             setTempModal({ mode: 'edit', rule: tempRule });
@@ -1162,8 +1195,8 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                           type="button"
                           data-testid="temp-rule-delete"
                           className="vesper-temp-chip-action vesper-temp-chip-action-danger"
-                          title={t.workbench.deleteTempRule}
-                          aria-label={`${t.workbench.deleteTempRule} · ${name}`}
+                          title={m.workbench.deleteTempRule}
+                          aria-label={`${m.workbench.deleteTempRule} · ${name}`}
                           onClick={() => deleteTempRule(tempRule.id)}
                         >
                           <TrashMicroIcon />
@@ -1174,15 +1207,18 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                 })}
                 {review &&
                   regularMatchedRules.map((rule) => {
+                    const def = ruleById.get(rule.id);
+                    const displayRuleName = def ? ruleDisplayName(def) : rule.name;
                     const enabled = !review.disabledRules.has(rule.id);
                     const activeCount = activeCountByRule.get(rule.id) ?? 0;
-                    const hint = enabled
-                      ? t.workbench.ruleChipDisableHint(rule.name)
-                      : t.workbench.ruleChipEnableHint(rule.name);
+                    const hint = text(
+                      enabled ? 'workbench.ruleChipDisableHint' : 'workbench.ruleChipEnableHint',
+                      { name: displayRuleName },
+                    );
                     const countText =
                       enabled && activeCount < rule.count
-                        ? `${activeCount}/${rule.count}`
-                        : String(rule.count);
+                        ? `${formatNumber(activeCount)}/${formatNumber(rule.count)}`
+                        : formatNumber(rule.count);
                     return (
                       <button
                         key={rule.id}
@@ -1198,7 +1234,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                           setRevision((v) => v + 1);
                         }}
                       >
-                        <span className="vesper-rule-chip-name">{rule.name}</span>
+                        <span className="vesper-rule-chip-name">{displayRuleName}</span>
                         <span className="vesper-rule-chip-count">{countText}</span>
                       </button>
                     );
@@ -1233,9 +1269,9 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               }}
             >
               <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--vesper-text-dim)]">
-                <span>{t.workbench.original}</span>
-                <label className="ml-auto cursor-pointer rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]">
-                  {t.workbench.importFile}
+                <span>{m.workbench.original}</span>
+                <label className="ms-auto cursor-pointer rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]">
+                  {m.workbench.importFile}
                   <input
                     type="file"
                     className="hidden"
@@ -1251,15 +1287,16 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                   className="rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]"
                   onClick={() => setInput('')}
                 >
-                  {t.common.clear}
+                  {m.common.clear}
                 </button>
               </div>
               <textarea
                 ref={inputRef}
+                dir="auto"
                 className="vesper-scroll-text min-h-0 flex-1 resize-none bg-transparent p-3 outline-none"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="粘贴或拖入文本…"
+                placeholder={m.workbench.inputPlaceholder}
               />
             </div>
 
@@ -1276,13 +1313,13 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                     data-testid="workbench-fold-toggle"
                     className="vesper-fold-toggle"
                     aria-expanded={!folded}
-                    aria-label={folded ? t.workbench.expandAll : t.workbench.foldUnchanged}
+                    aria-label={folded ? m.workbench.expandAll : m.workbench.foldUnchanged}
                     title={
                       isFolded
-                        ? t.workbench.expandAllHint(foldPlan.hiddenLineCount)
+                        ? pluralMessage(m.workbench.expandAllHint, foldPlan.hiddenLineCount)
                         : folded
-                          ? t.workbench.expandAll
-                          : t.workbench.foldUnchanged
+                          ? m.workbench.expandAll
+                          : m.workbench.foldUnchanged
                     }
                     disabled={!foldPlan.hasFoldableLines}
                     onClick={() => {
@@ -1293,26 +1330,29 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                     <FoldIcon expanded={!folded} />
                   </button>
                 </div>
-                <div className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2">
-                  <span>{t.workbench.result}</span>
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 px-2.5 py-2">
+                  <span>{m.workbench.result}</span>
                   {isFolded && (
                     <span
                       data-testid="workbench-fold-badge"
                       className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600"
                     >
-                      {t.workbench.foldedSummary(foldPlan.changedLineCount, foldPlan.totalLines)}
+                      {text('workbench.foldedSummary', {
+                        shown: foldPlan.changedLineCount,
+                        total: foldPlan.totalLines,
+                      })}
                     </span>
                   )}
-                  {pending && <span>{t.workbench.processing}</span>}
+                  {pending && <span>{m.workbench.processing}</span>}
                   {res?.hits.some((hit) => hit.stable) && (
-                    <span>{t.workbench.scopeSavedOnCopy}</span>
+                    <span>{m.workbench.scopeSavedOnCopy}</span>
                   )}
                   <button
-                    className="ml-auto rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)] disabled:opacity-50"
+                    className="ms-auto rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)] disabled:opacity-50"
                     disabled={!res || copyBusy}
                     onClick={() => void copyRedactedResult()}
                   >
-                    {t.workbench.copyResult}
+                    {m.workbench.copyResult}
                   </button>
                 </div>
               </div>
@@ -1341,8 +1381,12 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                         />
                       ))}
                     </div>
-                    <div className="min-w-0 flex-1 pt-3 pr-3 pb-8 pl-2.5">
-                      <div ref={resultTextRef} className="vesper-scroll-text whitespace-pre-wrap">
+                    <div className="min-w-0 flex-1 pt-3 pe-3 pb-8 ps-2.5">
+                      <div
+                        ref={resultTextRef}
+                        dir="auto"
+                        className="vesper-scroll-text whitespace-pre-wrap"
+                      >
                         {highlighted}
                         <span aria-hidden="true" className="select-none">
                           {'\u200b'}
@@ -1356,8 +1400,8 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                     type="button"
                     data-testid="workbench-add-temp-rule"
                     className="vesper-gutter-add"
-                    title={t.workbench.addTempRule}
-                    aria-label={t.workbench.addTempRule}
+                    title={m.workbench.addTempRule}
+                    aria-label={m.workbench.addTempRule}
                     onClick={() => {
                       setHoverAction(null);
                       setTempModal({ mode: 'add' });
@@ -1379,6 +1423,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
           <textarea
             data-testid="workbench-pane-input"
             ref={inputRef}
+            dir="auto"
             className={`vesper-scroll-text resize-none bg-transparent p-3 outline-none ${
               isVertical ? 'min-h-0 w-full flex-1' : 'min-w-0 flex-1'
             }`}
@@ -1387,7 +1432,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               resetScopedResult();
               setRestoreInput(e.target.value);
             }}
-            placeholder={t.workbench.restorePlaceholder}
+            placeholder={m.workbench.restorePlaceholder}
           />
           {modeSwitch}
           <div
@@ -1401,13 +1446,13 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                   data-testid="workbench-fold-toggle"
                   className="vesper-fold-toggle"
                   aria-expanded={!folded}
-                  aria-label={folded ? t.workbench.expandAll : t.workbench.foldUnchanged}
+                  aria-label={folded ? m.workbench.expandAll : m.workbench.foldUnchanged}
                   title={
                     isFolded
-                      ? t.workbench.expandAllHint(foldPlan.hiddenLineCount)
+                      ? pluralMessage(m.workbench.expandAllHint, foldPlan.hiddenLineCount)
                       : folded
-                        ? t.workbench.expandAll
-                        : t.workbench.foldUnchanged
+                        ? m.workbench.expandAll
+                        : m.workbench.foldUnchanged
                   }
                   disabled={!foldPlan.hasFoldableLines}
                   onClick={() => setFolded((prev) => !prev)}
@@ -1417,7 +1462,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               </div>
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 px-2.5 py-2">
                 <select
-                  aria-label={t.workbench.scopeLabel}
+                  aria-label={m.workbench.scopeLabel}
                   className="max-w-full rounded border border-[var(--vesper-border)] px-1 py-0.5"
                   value={scopeSelection}
                   onChange={(event) => {
@@ -1425,13 +1470,13 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                     setScopeSelection(event.target.value);
                   }}
                 >
-                  <option value="legacy">{t.workbench.scopeLegacy}</option>
-                  <option value="current">{t.workbench.scopeCurrentPage}</option>
-                  <option value="own">{t.workbench.scopeOwn}</option>
+                  <option value="legacy">{m.workbench.scopeLegacy}</option>
+                  <option value="current">{m.workbench.scopeCurrentPage}</option>
+                  <option value="own">{m.workbench.scopeOwn}</option>
                   {selectedId === scopeSelection && !selectedScope && (
-                    <option value={scopeSelection}>{t.workbench.scopeExpired}</option>
+                    <option value={scopeSelection}>{m.workbench.scopeExpired}</option>
                   )}
-                  <optgroup label={t.workbench.scopeHistorical}>
+                  <optgroup label={m.workbench.scopeHistorical}>
                     {scopeList.scopes
                       .filter((scope) => scope.count || scope.id === selectedId)
                       .map((scope) => {
@@ -1439,13 +1484,16 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                           scope.surface === 'page'
                             ? scope.origin
                             : scope.surface === 'workbench'
-                              ? t.workbench.scopeWorkbench
-                              : t.workbench.scopeSidepanel;
-                        const time = new Date(scope.expiresAt).toLocaleTimeString();
-                        const name = schemes.find((scheme) => scheme.id === scope.schemeId)?.name;
+                              ? m.workbench.scopeWorkbench
+                              : m.workbench.scopeSidepanel;
+                        const time = new Date(scope.expiresAt).toLocaleTimeString(locale);
+                        const foundScheme = schemes.find((s) => s.id === scope.schemeId);
+                        const name = foundScheme ? schemeDisplayName(foundScheme) : undefined;
                         return (
                           <option key={scope.id} value={scope.id}>
-                            {[label, name, time, scope.count].filter(Boolean).join(' · ')}
+                            {[label, name, time, formatNumber(scope.count)]
+                              .filter(Boolean)
+                              .join(' · ')}
                           </option>
                         );
                       })}
@@ -1456,7 +1504,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                   disabled={!schemeId || (scopeSelection === 'current' && !selectedScope)}
                   onClick={() => void newScope()}
                 >
-                  {t.workbench.scopeNew}
+                  {m.workbench.scopeNew}
                 </button>
                 {!legacyRestore && (
                   <>
@@ -1465,40 +1513,43 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                       disabled={!selectedScope}
                       onClick={() => void clearScope()}
                     >
-                      {t.workbench.scopeClear}
+                      {m.workbench.scopeClear}
                     </button>
                     <button
                       className="rounded border px-2 py-0.5 disabled:opacity-50"
                       disabled={!selectedScope || !restoreInput || scopeBusy}
                       onClick={() => void restoreSelectedScope()}
                     >
-                      {t.workbench.scopeRestore}
+                      {m.workbench.scopeRestore}
                     </button>
                   </>
                 )}
                 <span>
                   {legacyRestore
                     ? mappingSize > 0
-                      ? t.workbench.mappingCount(mappingSize)
-                      : t.workbench.restoreEmpty
-                    : selectedScope && t.workbench.mappingCount(selectedScope.count)}
+                      ? pluralMessage(m.workbench.mappingCount, mappingSize)
+                      : m.workbench.restoreEmpty
+                    : selectedScope && pluralMessage(m.workbench.mappingCount, selectedScope.count)}
                 </span>
                 {isFolded && (
                   <span
                     data-testid="workbench-fold-badge"
                     className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600"
                   >
-                    {t.workbench.foldedSummary(foldPlan.changedLineCount, foldPlan.totalLines)}
+                    {text('workbench.foldedSummary', {
+                      shown: foldPlan.changedLineCount,
+                      total: foldPlan.totalLines,
+                    })}
                   </span>
                 )}
                 <button
-                  className="ml-auto rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]"
+                  className="ms-auto rounded border border-[var(--vesper-border)] px-2 py-0.5 hover:border-[var(--vesper-accent)]"
                   disabled={
                     !restoreInput || (!legacyRestore && (!selectedResponse || scopeExpired))
                   }
                   onClick={() => copyText(restoreOutput)}
                 >
-                  {t.common.copy}
+                  {m.common.copy}
                 </button>
               </div>
             </div>
@@ -1520,8 +1571,12 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                     />
                   ))}
                 </div>
-                <div className="min-w-0 flex-1 py-3 pr-3 pl-2.5">
-                  <div ref={resultTextRef} className="vesper-scroll-text whitespace-pre-wrap">
+                <div className="min-w-0 flex-1 py-3 pe-3 ps-2.5">
+                  <div
+                    ref={resultTextRef}
+                    dir="auto"
+                    className="vesper-scroll-text whitespace-pre-wrap"
+                  >
                     {restoredHighlighted}
                     <span aria-hidden="true" className="select-none">
                       {'\u200b'}
@@ -1531,22 +1586,25 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
                   (mappingSize === 0 || (restoreInput && !restoreResult.marks.length)) ? (
                     <p className="mt-3 text-xs text-[var(--vesper-text-dim)]">
                       {mappingSize === 0
-                        ? t.workbench.restoreNoMappingHint
-                        : t.workbench.restoreNoMatch}
+                        ? m.workbench.restoreNoMappingHint
+                        : m.workbench.restoreNoMatch}
                     </p>
                   ) : null}
                   {!legacyRestore && (
                     <p role="status" className="mt-3 text-xs text-[var(--vesper-text-dim)]">
                       {scopeLoadFailed
-                        ? t.workbench.scopeLoadFailed
+                        ? m.workbench.scopeLoadFailed
                         : scopeExpired
-                          ? t.workbench.scopeExpired
+                          ? m.workbench.scopeExpired
                           : !selectedScope
-                            ? t.workbench.scopeUnavailable
+                            ? m.workbench.scopeUnavailable
                             : selectedResponse?.result.unmatched
-                              ? t.workbench.scopeUnmatched(selectedResponse.result.unmatched)
+                              ? pluralMessage(
+                                  m.workbench.scopeUnmatched,
+                                  selectedResponse.result.unmatched,
+                                )
                               : selectedResponse && !selectedResponse.result.matched
-                                ? t.workbench.restoreNoMatch
+                                ? m.workbench.restoreNoMatch
                                 : ''}
                     </p>
                   )}
@@ -1554,7 +1612,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               </div>
             </div>
             <div className="px-3 py-1 text-[10px] text-[var(--vesper-text-dim)]">
-              {legacyRestore ? t.workbench.noMapping : t.workbench.scopeIdle}
+              {legacyRestore ? m.workbench.noMapping : m.workbench.scopeIdle}
             </div>
           </div>
         </div>
@@ -1589,7 +1647,7 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
               setHoverAction(null);
             }}
           >
-            {hoverAction.enabled ? t.workbench.undoRedaction : t.workbench.restoreRedaction}
+            {hoverAction.enabled ? m.workbench.undoRedaction : m.workbench.restoreRedaction}
           </button>
         </div>
       )}
@@ -1600,9 +1658,9 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
           initialType={tempModal.mode === 'add' ? 'keyword' : undefined}
           initialRule={tempModal.mode === 'edit' ? tempModal.rule : undefined}
           title={
-            tempModal.mode === 'edit' ? t.workbench.editTempRuleTitle : t.workbench.addTempRuleTitle
+            tempModal.mode === 'edit' ? m.workbench.editTempRuleTitle : m.workbench.addTempRuleTitle
           }
-          subtitle={t.workbench.tempRuleSessionHint}
+          subtitle={m.workbench.tempRuleSessionHint}
           showTest={false}
           onDelete={
             tempModal.mode === 'edit'
@@ -1629,26 +1687,26 @@ export default function WorkbenchApp({ layout = 'horizontal' }: WorkbenchAppProp
         {mode === 'desensitize' ? (
           <>
             <span>
-              {t.workbench.chars} {input.length}
+              {m.workbench.chars} {formatNumber(input.length)}
             </span>
             <span>
-              {t.workbench.hits} {review?.active.size ?? 0}
+              {m.workbench.hits} {formatNumber(review?.active.size ?? 0)}
             </span>
             <span>
-              {t.workbench.duration} {res?.durationMs ?? 0}ms
+              {m.workbench.duration} {formatNumber(res?.durationMs ?? 0)}ms
             </span>
           </>
         ) : (
           <>
             <span>
-              {t.workbench.chars} {restoreInput.length}
+              {m.workbench.chars} {formatNumber(restoreInput.length)}
             </span>
             <span>
-              {t.workbench.restoredHits} {restoreResult.marks.length}
+              {m.workbench.restoredHits} {formatNumber(restoreResult.marks.length)}
             </span>
           </>
         )}
-        <span className="ml-auto text-[var(--vesper-accent)]">{notice}</span>
+        <span className="ms-auto text-[var(--vesper-accent)]">{notice}</span>
       </footer>
     </div>
   );

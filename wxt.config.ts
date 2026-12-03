@@ -28,8 +28,9 @@ export default defineConfig({
   }),
   manifest: {
     name: 'Vesper',
+    short_name: 'Vesper',
     description:
-      '粘贴之前，先过一遍 Vesper。在文本进入 AI 平台前，于本机完成敏感信息脱敏。零服务器、零上传、零追踪。',
+      'Redact sensitive data locally before pasting into AI platforms. Zero servers, zero uploads, zero tracking.',
     homepage_url: 'https://github.com/K1ngfy/vesper',
     minimum_chrome_version: '116',
     permissions: [
@@ -46,11 +47,10 @@ export default defineConfig({
     commands: {
       'open-workbench': {
         suggested_key: { default: 'Ctrl+Shift+M', mac: 'Command+Shift+M' },
-        description: '打开 Vesper 工作台',
+        description: 'Open Vesper Workbench',
       },
     },
-    // Manifest 图标路径必须使用相对扩展根目录的写法（无前导 /），并显式声明 action.default_icon
-    // 以兼容各版本 Chrome / Edge / Chromium 衍生浏览器的工具栏与扩展管理页图标加载。
+    // Manifest icon paths must be relative to extension root (no leading /), with explicit action.default_icon.
     icons: {
       16: 'icon/16.png',
       32: 'icon/32.png',

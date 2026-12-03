@@ -15,11 +15,12 @@ import SitesTab from '@/src/ui/options/SitesTab';
 import StatsTab from '@/src/ui/options/StatsTab';
 import SettingsTab from '@/src/ui/options/SettingsTab';
 import VesperLogo from '@/src/ui/VesperLogo';
-import { t } from '@/src/i18n';
+import { useI18n } from '@/src/i18n';
 
 type Tab = 'schemes' | 'sites' | 'stats' | 'settings';
 
 export default function App() {
+  const { m, text } = useI18n('optionsTitle');
   const [tab, setTab] = useState<Tab>(() => {
     if (location.hash === '#settings') return 'settings';
     if (location.hash === '#stats') return 'stats';
@@ -51,23 +52,23 @@ export default function App() {
   }, []);
 
   const tabs: { id: Tab; label: string; showDot?: boolean }[] = [
-    { id: 'schemes', label: t.options.tabSchemes },
-    { id: 'sites', label: t.options.tabSites },
-    ...(enableStats ? [{ id: 'stats' as const, label: t.options.tabStats }] : []),
-    { id: 'settings', label: t.options.tabSettings, showDot: hasUpdate },
+    { id: 'schemes', label: m.options.tabSchemes },
+    { id: 'sites', label: m.options.tabSites },
+    ...(enableStats ? [{ id: 'stats' as const, label: m.options.tabStats }] : []),
+    { id: 'settings', label: m.options.tabSettings, showDot: hasUpdate },
   ];
 
   return (
     <div className="mx-auto min-h-screen max-w-7xl p-6">
-      <header className="mb-6 flex items-center gap-3">
+      <header className="mb-6 flex flex-wrap items-center gap-3">
         <span className="inline-flex items-center gap-2 text-2xl font-bold">
           <VesperLogo size={28} />
-          <span>{t.appName}</span>
+          <span>{m.appName}</span>
         </span>
-        <span className="text-xs text-[var(--vesper-text-dim)]">{t.slogan}</span>
+        <span className="text-xs text-[var(--vesper-text-dim)]">{m.slogan}</span>
       </header>
 
-      <nav className="mb-6 flex gap-2 border-b border-[var(--vesper-border)] pb-2">
+      <nav className="mb-6 flex flex-wrap gap-2 border-b border-[var(--vesper-border)] pb-2">
         {tabs.map(({ id, label, showDot }) => (
           <button
             key={id}
@@ -85,11 +86,11 @@ export default function App() {
                 title={
                   updateState?.latestVersion
                     ? updateReady
-                      ? t.options.updateReadyText(updateState.latestVersion)
-                      : t.options.updateAvailableText(updateState.latestVersion)
-                    : t.options.updateAvailableBadge
+                      ? text('options.updateReadyText', { version: updateState.latestVersion })
+                      : text('options.updateAvailableText', { version: updateState.latestVersion })
+                    : m.options.updateAvailableBadge
                 }
-                aria-label={t.options.updateAvailableBadge}
+                aria-label={m.options.updateAvailableBadge}
                 className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500"
               />
             )}

@@ -134,8 +134,11 @@ export interface DetectorPattern {
   group?: number;
 }
 
+export type DetectorCategory = 'credentials' | 'personal' | 'network';
+
 export interface Detector {
   id: BuiltinDetectorId;
+  category: DetectorCategory;
   name: string;
   description: string;
   patterns: DetectorPattern[];

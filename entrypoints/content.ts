@@ -21,7 +21,7 @@ import { pickAdapter } from '@/src/content/adapters';
 import { installClipboardGuard } from '@/src/content/clipboard-guard';
 import { captureInsertion } from '@/src/content/insert';
 import { closePreview, isOwnUI, showPreview, showProcessing, showToast } from '@/src/content/ui';
-import { t } from '@/src/i18n';
+import { getTranslator, resolveLocale, setCurrentLocale } from '@/src/i18n';
 
 interface Ctx {
   site: SiteRule;
@@ -99,12 +99,17 @@ export default defineContentScript({
     // 配置（方案/站点/设置）变化时刷新上下文：
     // Popup 切换"当前方案"后，已打开的页面无需刷新即按新方案拦截
     chrome.storage?.onChanged?.addListener((changes, area) => {
+      if (area !== 'local') return;
+      if (changes['vesper:settings']) {
+        const nextSettings = changes['vesper:settings'].newValue as
+          { locale?: unknown } | undefined;
+        setCurrentLocale(resolveLocale(nextSettings?.locale));
+      }
       if (
-        area === 'local' &&
-        (changes['vesper:settings'] ||
-          changes['vesper:schemes'] ||
-          changes['vesper:sites'] ||
-          changes['vesper:permissionsRevision'])
+        changes['vesper:settings'] ||
+        changes['vesper:schemes'] ||
+        changes['vesper:sites'] ||
+        changes['vesper:permissionsRevision']
       ) {
         void refreshCtx();
       }
@@ -126,6 +131,7 @@ async function refreshCtx(attempt = 0): Promise<void> {
     if (!state || (state.status === 'enabled' && (!state.site || !state.scheme))) {
       throw new Error('site-state-unavailable');
     }
+    setCurrentLocale(resolveLocale(state.locale));
     const next =
       state.status === 'enabled' && state.site && state.scheme
         ? {
@@ -139,7 +145,7 @@ async function refreshCtx(attempt = 0): Promise<void> {
     const interrupted = processing || releasePreview;
     cancelPaste();
     clearApproval();
-    if (interrupted) showToast(t.content.configChanged, { variant: 'warning' });
+    if (interrupted) showToast(getTranslator().m.content.configChanged, { variant: 'warning' });
   } catch {
     if (id !== refreshId) return;
     // A failed read is not a decision to disable interception. Retry the read
@@ -289,7 +295,7 @@ function handleIntercept(text: string | undefined, event: Event, adapter: Adapte
     if (current.site.mode === 'warn-only') return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    showToast(t.content.pasteTooLarge, { variant: 'error' });
+    showToast(getTranslator().m.content.pasteTooLarge, { variant: 'error' });
     return;
   }
 
@@ -314,7 +320,10 @@ function handleIntercept(text: string | undefined, event: Event, adapter: Adapte
     warnController = undefined;
     if (result) {
       const count = result.hits.length;
-      if (count > 0) showToast(t.content.toastWarn(count), { variant: 'warning' });
+      if (count > 0) {
+        const tr = getTranslator();
+        showToast(tr.pluralMessage(tr.m.content.toastWarn, count), { variant: 'warning' });
+      }
       return;
     }
     const controller = new AbortController();
@@ -324,7 +333,10 @@ function handleIntercept(text: string | undefined, event: Event, adapter: Adapte
         if (warnController !== controller) return;
         warnController = undefined;
         const count = res.hitCount ?? res.hits.length;
-        if (count > 0) showToast(t.content.toastWarn(count), { variant: 'warning' });
+        if (count > 0) {
+          const tr = getTranslator();
+          showToast(tr.pluralMessage(tr.m.content.toastWarn, count), { variant: 'warning' });
+        }
       })
       .catch(() => {
         if (warnController === controller) warnController = undefined;
@@ -362,7 +374,8 @@ async function processPaste(
     if (hitCount === 0 || mode === 'warn-only') {
       const outcome = await insertOrCopy(insertion, original, false, isCurrent);
       if (outcome === 'inserted' && isCurrent() && hitCount > 0) {
-        showToast(t.content.toastWarn(hitCount), { variant: 'warning' });
+        const tr = getTranslator();
+        showToast(tr.pluralMessage(tr.m.content.toastWarn, hitCount), { variant: 'warning' });
       }
     } else if (mode === 'auto') {
       await applyDesensitized(insertion, res, original, current.scheme.id, isCurrent, scopeId);
@@ -373,10 +386,13 @@ async function processPaste(
       };
       showPreview(original, res, {
         showTextPreview: Boolean(current.showPasteTextPreview),
+        rules: current.scheme.rules,
         onConfirm: (edited) => {
           void applyDesensitized(insertion, edited, original, current.scheme.id, isCurrent, scopeId)
             .catch(() => {
-              if (isCurrent()) showToast(t.content.stableCommitFailed, { variant: 'error' });
+              if (isCurrent()) {
+                showToast(getTranslator().m.content.stableCommitFailed, { variant: 'error' });
+              }
             })
             .finally(release);
         },
@@ -394,8 +410,11 @@ async function processPaste(
       await insertOrCopy(insertion, original, false, isCurrent);
     } else {
       const msg = error instanceof Error ? error.message : String(error);
+      const tr = getTranslator();
       showToast(
-        /context invalidated/i.test(msg) ? t.content.contextInvalidated : t.content.previewFailed,
+        /context invalidated/i.test(msg)
+          ? tr.m.content.contextInvalidated
+          : tr.m.content.previewFailed,
         { variant: 'error' },
       );
     }
@@ -415,7 +434,10 @@ async function insertOrCopy(
   let dismissProgress: (() => void) | undefined;
   const progress = setTimeout(() => {
     if (isCurrent()) {
-      dismissProgress = showToast(t.content.inserting, { persistent: true, variant: 'info' });
+      dismissProgress = showToast(getTranslator().m.content.inserting, {
+        persistent: true,
+        variant: 'info',
+      });
     }
   }, 200);
   let offset = 0;
@@ -440,22 +462,24 @@ async function insertOrCopy(
     clearApproval();
     approvedPaste = { target: insertion.target, text: remaining, expires: Date.now() + 60_000 };
     approvalTimer = setTimeout(clearApproval, 60_000);
+    const { m } = getTranslator();
     showToast(
       offset > 0
-        ? t.content.partialCopied
+        ? m.content.partialCopied
         : tooLarge
           ? redacted
-            ? t.content.largeCopied
-            : t.content.largeOriginalCopied
+            ? m.content.largeCopied
+            : m.content.largeOriginalCopied
           : redacted
-            ? t.content.fallbackCopied
-            : t.content.originalCopied,
+            ? m.content.fallbackCopied
+            : m.content.originalCopied,
       { variant: offset > 0 ? 'warning' : 'info' },
     );
     return 'copied';
   } catch {
     if (isCurrent()) {
-      showToast(offset > 0 ? t.content.partialFailed : t.content.fallbackFailed, {
+      const { m } = getTranslator();
+      showToast(offset > 0 ? m.content.partialFailed : m.content.fallbackFailed, {
         variant: 'error',
       });
     }
@@ -481,8 +505,9 @@ async function applyDesensitized(
   if (outcome === 'inserted' || outcome === 'copied') {
     if (outcome === 'inserted') {
       const undo = insertion.getUndo();
+      const tr = getTranslator();
       showToast(
-        t.content.toastDesensitized(res.hitCount ?? res.hits.length),
+        tr.pluralMessage(tr.m.content.toastDesensitized, res.hitCount ?? res.hits.length),
         undo
           ? { variant: 'success', onUndo: undo.undo, onDismiss: undo.dispose }
           : { variant: 'success' },

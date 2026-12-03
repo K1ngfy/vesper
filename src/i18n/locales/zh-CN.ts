@@ -1,43 +1,37 @@
-/**
- * 简体中文文案（VESPEER.md D7：文案集中，预留英文，不硬编码散落）。
- */
-export const zhCN = {
+import type { PluralMessage } from '../types';
+import type { Messages } from './en';
+
+const p = (value: PluralMessage): PluralMessage => value;
+
+export const zhCN: Messages = {
   appName: 'Vesper',
   slogan: '粘贴之前，先过一遍 Vesper。',
 
+  pages: {
+    popupTitle: 'Vesper',
+    optionsTitle: 'Vesper 配置',
+    workbenchTitle: 'Vesper 工作台',
+    sidepanelTitle: 'Vesper 侧边栏',
+  },
+
+  detectorCategories: {
+    credentials: '密钥与凭据',
+    personal: '个人与金融信息',
+    network: '网络与主机环境',
+  },
+
   detectors: {
-    google_key: {
-      name: 'Google API Key',
-      description: '识别 AIza 开头、后接 35 位字母、数字、下划线或连字符的密钥',
+    email: {
+      name: '邮箱',
+      description: '识别 name@company.com 形式的邮箱地址',
     },
-    slack_token: {
-      name: 'Slack Token',
-      description: '识别 xoxb、xoxp、xoxa、xoxr、xoxs 等前缀及对应的令牌格式',
+    phone_cn: {
+      name: '中国手机号',
+      description: '1 开头的 11 位手机号，支持 +86 前缀及空格/连字符分隔',
     },
-    gitlab_token: {
-      name: 'GitLab Token',
-      description: '识别个人或项目访问令牌 glpat-、部署令牌 gldt- 和流水线触发令牌 glptt-',
-    },
-    bank_card_luhn: {
-      name: '银行卡号（Luhn 校验）',
-      description: '识别通过 Luhn 校验的 16–19 位连续数字',
-    },
-    id_card_cn_strict: {
-      name: '中国身份证号（严格校验）',
-      description: '校验 18 位号码的地区前缀、出生日期和校验位（末位支持 X 或 x）',
-    },
-    home_username: {
-      name: '主目录用户名',
-      description:
-        '识别 /Users/xxx/、/home/xxx/ 与 C:\\Users\\xxx\\ 路径中的用户名（仅替换用户名段）',
-    },
-    mac_address: {
-      name: 'MAC 地址',
-      description: '识别冒号或连字符分隔的 6 组十六进制 MAC 地址（排除全零与广播地址）',
-    },
-    cloud_bucket: {
-      name: '云存储桶',
-      description: '识别 s3://、gs://、oss://、cos:// 及 S3 / OSS / COS / GCS 域名中的存储桶名',
+    ipv4: {
+      name: 'IPv4 地址',
+      description: '点分十进制 IPv4，含 0-255 范围约束',
     },
     public_ipv4: {
       name: '公网 IPv4 地址',
@@ -46,6 +40,19 @@ export const zhCN = {
     ipv6: {
       name: 'IPv6 地址',
       description: '识别完整或压缩格式的 IPv6 地址（自动排除 :: 与 ::1 回环）',
+    },
+    mac_address: {
+      name: 'MAC 地址',
+      description: '识别冒号或连字符分隔的 6 组十六进制 MAC 地址（排除全零与广播地址）',
+    },
+    home_username: {
+      name: '主目录用户名',
+      description:
+        '识别 /Users/xxx/、/home/xxx/ 与 C:\\Users\\xxx\\ 路径中的用户名（仅替换用户名段）',
+    },
+    cloud_bucket: {
+      name: '云存储桶',
+      description: '识别 s3://、gs://、oss://、cos:// 及 S3 / OSS / COS / GCS 域名中的存储桶名',
     },
     iban: {
       name: 'IBAN 国际银行账号',
@@ -60,19 +67,6 @@ export const zhCN = {
       description:
         '识别终端提示符与 SSH 目标中的 user@host，分别替换用户名与主机名（自动排除公网邮箱）',
     },
-    cloud_dev_token: {
-      name: '多平台开发与云密钥',
-      description:
-        '识别 Stripe、HuggingFace、Groq、xAI、npm、PyPI、Cloudflare、SendGrid、DigitalOcean、火山方舟等密钥',
-    },
-    cookie_auth: {
-      name: 'Cookie 与认证头',
-      description: '识别 Cookie、Set-Cookie、X-Auth-Key 及非 Bearer Authorization 请求头的值',
-    },
-    cjk_secret: {
-      name: '中文语境密码与密钥',
-      description: '识别“密码/口令/密钥/令牌：xxx”中的值（仅替换值段，自动过滤占位词）',
-    },
     passport: {
       name: '护照号',
       description: '在“护照/Passport”语境下识别护照号码（仅替换号码段）',
@@ -85,6 +79,15 @@ export const zhCN = {
       name: '设备序列号',
       description: '在“序列号/S/N/Serial”语境下识别字母数字混合序列号（仅替换序列号段）',
     },
+    openai_key: {
+      name: 'OpenAI 风格 Key',
+      description: 'sk-... / sk-proj-... / sk-ant-... / sk-or-... 形式的 API Key',
+    },
+    cloud_dev_token: {
+      name: '多平台开发与云密钥',
+      description:
+        '识别 Stripe、HuggingFace、Groq、xAI、npm、PyPI、Cloudflare、SendGrid、DigitalOcean、火山方舟等密钥',
+    },
     crypto_key: {
       name: '加密货币与钱包私钥',
       description: '识别 Bitcoin WIF/BIP32、NEAR、Sui、Aptos、Nostr、Age、Zcash 及语境以太坊私钥',
@@ -93,6 +96,84 @@ export const zhCN = {
       name: '钱包助记词',
       description: '在“助记词/seed phrase/mnemonic”语境下识别 12 或 24 词助记词短语',
     },
+    aws_ak: {
+      name: 'AWS Access Key',
+      description: 'AKIA/ASIA 开头 + 16 位大写字母数字',
+    },
+    github_token: {
+      name: 'GitHub Token',
+      description: 'ghp_/gho_ 等经典 Token 与 github_pat_ 细粒度 Token',
+    },
+    google_key: {
+      name: 'Google API Key',
+      description: '识别 AIza 开头、后接 35 位字母、数字、下划线或连字符的密钥',
+    },
+    slack_token: {
+      name: 'Slack Token',
+      description: '识别 xoxb、xoxp、xoxa、xoxr、xoxs 等前缀及对应的令牌格式',
+    },
+    gitlab_token: {
+      name: 'GitLab Token',
+      description: '识别个人或项目访问令牌 glpat-、部署令牌 gldt- 和流水线触发令牌 glptt-',
+    },
+    jwt: {
+      name: 'JWT',
+      description: 'eyJ 开头的三段式 JSON Web Token',
+    },
+    private_key: {
+      name: '私钥块',
+      description: '-----BEGIN ... PRIVATE KEY----- 整块（含多行）',
+    },
+    id_card_cn: {
+      name: '中国身份证号',
+      description: '18 位身份证号（末位可为 X），宽松匹配不校验校验码',
+    },
+    id_card_cn_strict: {
+      name: '中国身份证号（严格校验）',
+      description: '校验 18 位号码的地区前缀、出生日期和校验位（末位支持 X 或 x）',
+    },
+    bank_card_luhn: {
+      name: '银行卡号（Luhn 校验）',
+      description: '识别通过 Luhn 校验的 16–19 位连续数字',
+    },
+    db_conn: {
+      name: '连接串密码',
+      description: 'password=... 与 ://user:pass@host 中的密码段（仅替换密码）',
+    },
+    bearer: {
+      name: 'Bearer Token',
+      description: 'Authorization: Bearer ... 的 token 段（仅替换 token）',
+    },
+    cookie_auth: {
+      name: 'Cookie 与认证头',
+      description: '识别 Cookie、Set-Cookie、X-Auth-Key 及非 Bearer Authorization 请求头的值',
+    },
+    cjk_secret: {
+      name: '中文语境密码与密钥',
+      description: '识别“密码/口令/密钥/令牌：xxx”中的值（仅替换值段，自动过滤占位词）',
+    },
+    generic_secret: {
+      name: '通用密钥赋值',
+      description: 'api_key|secret|token|passwd 等键的值部分（仅替换值）',
+    },
+  },
+
+  siteNames: {
+    'hailuoai.com': '海螺AI',
+    'doubao.com': '豆包',
+    'tongyi.com': '通义千问',
+    'yiyan.baidu.com': '文心一言',
+    'chatglm.cn': '智谱清言',
+    'xinghuo.xfyun.cn': '讯飞星火',
+    'yuanbao.tencent.com': '腾讯元宝',
+    'baidu.com': '百度',
+    'sogou.com': '搜狗',
+    'so.com': '360搜索',
+    'translate.google.com': 'Google 翻译',
+    'fanyi.baidu.com': '百度翻译',
+    'fanyi.youdao.com': '有道翻译',
+    'fanyi.qq.com': '腾讯翻译',
+    'fanyi.volcengine.com': '火山翻译',
   },
 
   common: {
@@ -115,6 +196,9 @@ export const zhCN = {
     test: '测试',
     enabled: '已启用',
     disabled: '已停用',
+    empty: '空',
+    unknownError: '未知错误',
+    copyFailed: '复制失败',
   },
 
   popup: {
@@ -130,7 +214,7 @@ export const zhCN = {
     openOptions: '配置',
     openSidePanel: '侧边栏',
     todayCount: '今日脱敏',
-    times: '次',
+    times: p({ other: '次' }),
     viewStats: '查看本地脱敏统计',
     enableHere: '在此站点启用',
     enableGlobal: '开启全局拦截',
@@ -144,6 +228,9 @@ export const zhCN = {
     tabSettings: '设置与数据',
     schemeListTitle: '方案列表',
     newScheme: '+ 新建方案',
+    defaultSchemeName: '默认方案',
+    newSchemeName: '新方案 {index}',
+    duplicateSchemeName: '{name} 副本',
     ruleEditor: '规则编辑器',
     addRuleLabel: '添加规则',
     addKeyword: '+ 关键词',
@@ -154,8 +241,7 @@ export const zhCN = {
     editRuleTitle: '编辑规则',
     closeModal: '关闭',
     closeUnsavedConfirm: '当前规则有未保存的修改，确定放弃并关闭吗？',
-    deleteSchemeConfirm: (name: string) =>
-      `确定删除方案「${name}」及其全部规则吗？此操作不可撤销。`,
+    deleteSchemeConfirm: '确定删除方案「{name}」及其全部规则吗？此操作不可撤销。',
     cannotDeleteLastScheme: '至少保留一个方案',
     ruleColOrder: '顺序',
     ruleColType: '类型',
@@ -194,6 +280,8 @@ export const zhCN = {
     maskHead: '留首',
     maskTail: '留尾',
     maskKeepDomain: '邮箱留域名',
+    maskKeepDomainShort: '留域名',
+    maskSummary: '{mode}({head}{headCount}·{tail}{tailCount}{domain})',
     caseSensitive: '大小写敏感',
     wholeWord: '全词匹配',
     filterAll: '全部',
@@ -213,9 +301,11 @@ export const zhCN = {
     ruleTestOutputPlaceholder: '在左侧输入样本文本后，此处将高亮展示脱敏预览结果',
     ruleTestNeedPattern: '请先填写匹配内容后再进行测试',
     ruleTestRunning: '测试中…',
-    ruleTestHits: (n: number) => `命中 ${n} 处`,
+    ruleTestHits: p({ other: '命中 {count} 处' }),
     ruleTestNoHits: '未命中',
     ruleTestInvalid: '正则语法错误',
+    ruleTestTimeout: '规则执行超时（可能存在回溯风险）',
+    ruleTestRunFailed: '无法运行此规则',
     regexCatastrophicHint: '提示：嵌套量词（如 (a+)+）可能导致灾难性回溯，请谨慎使用。',
     dragToSort: '拖拽排序；具体规则在前、宽泛规则在后',
     addSite: '添加站点',
@@ -244,7 +334,7 @@ export const zhCN = {
     },
     siteListHint: '勾选即启用并申请该域名权限；点编辑可自定义输入框选择器',
     addSiteTitle: '添加站点',
-    selectedCount: (n: number) => `已选 ${n} 项`,
+    selectedCount: p({ other: '已选 {count} 项' }),
     clearSelection: '清空选择',
     statusEnabled: '已启用',
     statusDisabled: '已停用',
@@ -253,6 +343,11 @@ export const zhCN = {
     fieldHost: '域名',
     fieldCategory: '分类',
     hostWildcardHint: '支持通配符：*.example.com 匹配所有子域，* 匹配所有站点',
+    siteColName: '名称',
+    siteColHost: '域名',
+    siteColStatus: '状态',
+    siteColMode: '拦截模式',
+    siteColActions: '操作',
     scopeGlobal: '全局模式',
     scopeGlobalDesc: '拦截所有网站，需授权「访问所有网站」权限；可在下方设置例外主机',
     scopeGlobalNeedGrant: '尚未授权「访问所有网站」，点击本卡片完成授权',
@@ -270,6 +365,8 @@ export const zhCN = {
     selectorAdvanced: '高级：自定义输入框定位',
     selectorHelp:
       '当某站点的输入框无法被自动识别时可使用。Vesper 会用 el.closest(选择器) 命中的元素作为拦截目标，选择器需匹配输入框本身或其包含元素。',
+    selectorPlaceholder: 'CSS 选择器，如 div#chat-input textarea',
+    selectorHostFallback: '（目标站点域名）',
     copyAiPrompt: '复制 AI 提示词',
     aiPromptCopied: 'AI 提示词已复制，可粘贴给 AI 生成选择器',
     selectorAiPrompt:
@@ -280,6 +377,7 @@ export const zhCN = {
     exportWarn: '导出文件包含你的敏感词规则，请妥善保管。',
     clearAll: '清除全部本地数据',
     clearAllConfirm: '将删除所有方案、站点配置与本地计数，且不可恢复。确认继续？',
+    clearedAndReset: '已清除并重置为初始状态',
     persistMappings: '保存"占位符 ↔ 原文"对照表到本地',
     persistMappingsDesc:
       '脱敏时每个占位符（如 [EMAIL_1]）与原始文本的对应关系，默认只在当前浏览器会话内保留最近一批。开启后，最近 20 批对照会写入本机存储，方便跨会话还原原文。',
@@ -288,6 +386,8 @@ export const zhCN = {
     clearMappingCache: '清理映射缓存',
     clearedMappingCache: '已清理映射缓存',
     importInvalid: '文件校验失败：',
+    importSuccess: '导入成功',
+    importJsonFailed: 'JSON 解析失败',
     showPasteTextPreview: '粘贴预览显示全文对照',
     showPasteTextPreviewDesc:
       '开启后，网页粘贴预览弹窗会增加可折叠的「脱敏结果 / 原文」对照框（长文本默认收起，仅在扩展隔离视图中展示）。',
@@ -303,9 +403,9 @@ export const zhCN = {
     statsTotalRedactions: '累计脱敏',
     statsTotalHits: '累计命中',
     statsActiveDays: '活跃天数',
-    statsUnitTimes: '次',
-    statsUnitHits: '处',
-    statsUnitDays: '天',
+    statsUnitTimes: p({ other: '次' }),
+    statsUnitHits: p({ other: '处' }),
+    statsUnitDays: p({ other: '天' }),
     statsDailyTrend: '每日脱敏趋势',
     statsTopRules: '高频命中类型',
     statsTopSites: '站点分布',
@@ -317,22 +417,23 @@ export const zhCN = {
     statsGoSettings: '前往开启',
     statsPrivacyNote:
       '统计数据仅存本机，按天滚动保留最近 30 天，不记录原文与自定义词，导出配置 JSON 时不会包含统计数据。',
-    statsBarTooltip: (date: string, redactions: number, hits: number) =>
-      `${date}：${redactions} 次脱敏，${hits} 处命中`,
+    statsBarTooltip: '{date}：{redactions} {redactionsUnit}，{hits} {hitsUnit}',
     basicSettings: '基础设置',
+    language: '界面语言（Language）',
+    languageDesc: '选择 Vesper 的界面显示语言。默认使用 English，切换后立即生效且无需刷新页面。',
     advancedFeatures: '高级功能',
     checkUpdate: '检查更新',
     checkingUpdate: '检查中…',
     updateAvailableBadge: '有可用新版本',
-    updateAvailableText: (v: string) => `发现新版本 v${v}`,
-    updateReadyText: (v: string) => `新版本 v${v} 已就绪`,
-    updateDownloadingText: (v: string) => `发现新版本 v${v}，Chrome 正在后台下载…`,
+    updateAvailableText: '发现新版本 v{version}',
+    updateReadyText: '新版本 v{version} 已就绪',
+    updateDownloadingText: '发现新版本 v{version}，Chrome 正在后台下载…',
     restartToUpdate: '立即重启更新',
     updateStoreHint: '自动更新由 Chrome 应用商店托管，新版本下载完成后可一键重启生效。',
-    upToDate: (v: string) => `当前已是最新版本（v${v}）`,
+    upToDate: '当前已是最新版本（v{version}）',
     updateThrottled: '检查过于频繁，请稍后再试（Chrome 应用商店会在后台自动检查更新）',
     updateUnsupported: '当前非 Chrome 应用商店安装版本，商店自动更新仅在应用商店安装后生效',
-    checkUpdateFailed: (err: string) => `检查更新失败：${err}`,
+    checkUpdateFailed: '检查更新失败：{error}',
     about: '关于',
     githubRepo: '访问 GitHub 仓库',
     privacy: 'Vesper 全程本地处理，不收集、不上传、不传输任何数据。你的规则与文本永不离开浏览器。',
@@ -344,13 +445,13 @@ export const zhCN = {
     matchedRules: '命中规则',
     expandAll: '展开全部',
     foldUnchanged: '折叠未变更行',
-    expandAllHint: (hidden: number) => `展开全部（已折叠 ${hidden} 行未变更内容）`,
-    foldedSummary: (shown: number, total: number) => `已折叠 · 展示 ${shown}/${total} 行`,
-    foldedGap: (n: number) => `已折叠 ${n} 行未变更内容，点击展开`,
+    expandAllHint: p({ other: '展开全部（已折叠 {count} 行未变更内容）' }),
+    foldedSummary: '已折叠 · 展示 {shown}/{total} 行',
+    foldedGap: p({ other: '已折叠 {count} 行未变更内容，点击展开' }),
     undoRedaction: '撤销脱敏',
     restoreRedaction: '恢复脱敏',
-    ruleChipDisableHint: (name: string) => `点击撤销「${name}」规则脱敏`,
-    ruleChipEnableHint: (name: string) => `点击恢复「${name}」规则脱敏`,
+    ruleChipDisableHint: '点击撤销「{name}」规则脱敏',
+    ruleChipEnableHint: '点击恢复「{name}」规则脱敏',
     addTempRule: '添加临时脱敏规则',
     addTempRuleTitle: '添加临时脱敏规则',
     editTempRuleTitle: '编辑临时脱敏规则',
@@ -362,13 +463,16 @@ export const zhCN = {
     importFile: '导入文件',
     fileTooLarge: '文件超过 10MB 上限',
     fileTypeUnsupported: '仅支持 .txt / .log / .md / .json / .csv',
+    fileReadFailed: '读取文件失败',
+    desensitizeFailed: '脱敏未完成，请检查规则或缩短文本后重试。',
+    inputPlaceholder: '粘贴或拖入文本…',
     chars: '字数',
     hits: '命中',
     restoredHits: '还原',
     duration: '耗时',
     processing: '脱敏中…',
     schemeDisabledHint: '当前所选方案已停用，未执行脱敏（可在「配置 → 方案管理」中启用）',
-    previewTruncated: (kb: number) => `… 预览仅展示前 ${kb} KB，点击复制按钮可复制完整文本`,
+    previewTruncated: '… 预览仅展示前 {kb} KB，点击复制按钮可复制完整文本',
     restoreMode: '还原模式',
     scopeLabel: '还原范围',
     scopeLegacy: '传统最近映射',
@@ -387,7 +491,7 @@ export const zhCN = {
     scopeIdle: '会话内保留，闲置 30 分钟过期。',
     scopeSaveFailed: '无法保存本次令牌映射，请重试。',
     scopeSavedOnCopy: '点击「复制结果」保存本次选中的令牌映射。',
-    scopeUnmatched: (n: number) => `${n} 个令牌未匹配，已保留原样。`,
+    scopeUnmatched: p({ other: '{count} 个令牌未匹配，已保留原样。' }),
     scopeWorkbench: '工作台',
     scopeSidepanel: '侧边栏',
     desensitizeMode: '脱敏模式',
@@ -396,13 +500,13 @@ export const zhCN = {
     restoreNoMappingHint:
       '请先在工作台或网页使用可逆的编号或固定替换规则脱敏。掩码和对应多个原值的占位符无法还原。',
     restoreNoMatch: '输入文本中未匹配到任何已知占位符，原样输出',
-    mappingCount: (n: number) => `当前映射 ${n} 条`,
+    mappingCount: p({ other: '当前映射 {count} 条' }),
     noMapping: '按最近一批脱敏映射还原。在「设置」中开启本地保留后，可跨浏览器会话恢复映射。',
   },
 
   content: {
-    toastDesensitized: (n: number) => `Vesper 已脱敏 ${n} 处`,
-    toastWarn: (n: number) => `Vesper 发现 ${n} 处敏感信息，已按"仅提醒"放行原文`,
+    toastDesensitized: p({ other: 'Vesper 已脱敏 {count} 处' }),
+    toastWarn: p({ other: 'Vesper 发现 {count} 处敏感信息，已按"仅提醒"放行原文' }),
     toastKickerSuccess: '隐私脱敏防护',
     toastKickerWarn: '敏感信息提醒',
     toastKickerError: '粘贴异常提示',
@@ -413,14 +517,15 @@ export const zhCN = {
     view: '查看',
     previewTitle: '粘贴预览',
     previewList: '脱敏预览列表',
-    previewHint: (n: number) => `检测到 ${n} 处敏感信息`,
+    previewHint: p({ other: '检测到 {count} 处敏感信息' }),
+    previewRedactedCount: p({ other: '已脱敏 {count} 处' }),
     previewTextLabel: '粘贴内容预览',
     previewTabRedacted: '脱敏结果',
     previewTabOriginal: '原文',
     previewExpand: '展开',
     previewCollapse: '收起',
-    previewCharsSummary: (n: number) => `共 ${n} 字`,
-    previewTruncated: (kb: number) => `… 仅预览前 ${kb} KB，实际粘贴仍为完整文本`,
+    previewCharsSummary: p({ other: '共 {count} 字' }),
+    previewTruncated: '… 仅预览前 {kb} KB，实际粘贴仍为完整文本',
     btnDesensitizedPaste: '脱敏粘贴',
     btnPasteOriginal: '粘贴原文',
     pasteOriginalConfirm: '确认粘贴未脱敏的原文？',
@@ -439,7 +544,39 @@ export const zhCN = {
     contextInvalidated: 'Vesper 扩展已更新，请刷新当前页面后再粘贴。',
     configChanged: '站点脱敏配置已更新，本次粘贴已取消。请重新粘贴。',
     originalCopied: '无法自动回填，已复制文本。请再次粘贴。',
+    paginationLabel: '分页',
+    prevPage: '上一页',
+    nextPage: '下一页',
+    pageSummarySingle: '共 {total} 条 · {page} / {pageCount}',
+    pageSummaryGrouped: '共 {groups} 项（{total} 处）· {page} / {pageCount}',
+    toggleUndo: '撤销脱敏 · {subject}',
+    toggleRestore: '恢复脱敏 · {subject}',
   },
-} as const;
 
-export type Messages = typeof zhCN;
+  background: {
+    menuOpenWorkbench: '打开 Vesper 工作台',
+    menuOpenSidepanel: '打开 Vesper 侧边栏',
+    menuDesensitizeSelection: '用 Vesper 脱敏选中文本',
+    menuRestoreSelection: '用 Vesper 还原选中文本',
+    badgeUpdateReady: 'Vesper · 新版本 v{version} 已就绪，点击重启更新',
+    badgeUpdateDownloading: 'Vesper · 发现新版本 v{version}（正在后台下载）',
+    badgeTitleDefault: 'Vesper',
+    restoreTipCopied: 'Vesper 已还原并复制',
+    restoreTipCopyFailed: '已还原，但写入剪贴板失败',
+    restoreTipNoMatch: '未检测到可还原的占位符（请先用 Vesper 脱敏）',
+  },
+
+  validation: {
+    invalidJsonObject: '文件不是合法的 JSON 对象',
+    notVesperFile: '不是 Vesper 导出的文件',
+    unsupportedVersion: '不支持此备份版本',
+    invalidSettings: '设置结构不合法',
+    missingSchemes: '缺少方案列表',
+    invalidScheme: '方案结构不合法',
+    invalidRule: '规则结构不合法',
+    unknownBuiltin: '未知的内置检测器',
+    invalidRegex: '规则中包含无效的正则表达式',
+    missingSites: '缺少站点列表',
+    invalidSite: '站点结构不合法',
+  },
+};

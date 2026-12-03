@@ -38,6 +38,9 @@ import {
 } from '../core/stats';
 import type { Scheme, SiteMode, SiteRule, SiteScope } from '../core/types';
 import type { UpdateState } from '../core/update';
+import { resolveLocale } from '../i18n/format';
+import { getTranslator } from '../i18n/store';
+import { DEFAULT_LOCALE, type ImportValidationErrorCode, type LocaleCode } from '../i18n/types';
 
 export interface Settings {
   globalEnabled: boolean;
@@ -64,6 +67,8 @@ export interface Settings {
   enableStats?: boolean;
   /** 是否曾经开启过本地脱敏统计（用于关闭后显示「清理统计数据」入口） */
   statsUsed?: boolean;
+  /** UI display language (defaults to English, never auto-detected from browser/OS) */
+  locale?: LocaleCode;
 }
 
 export interface MappingRecord {
@@ -137,6 +142,7 @@ async function doEnsureSeeded(): Promise<void> {
       siteScope: 'list',
       globalMode: 'preview',
       excludeHosts: [...DEFAULT_EXCLUDE_HOSTS],
+      locale: DEFAULT_LOCALE,
     } satisfies Settings);
   }
 
@@ -611,21 +617,22 @@ export async function exportAll(): Promise<ExportBundle> {
       excludeHosts: settings?.excludeHosts ?? [],
       showPasteTextPreview: settings?.showPasteTextPreview ?? false,
       enableStats: settings?.enableStats ?? false,
+      locale: resolveLocale(settings?.locale),
     },
   };
 }
 
-/** 导入结构校验：任一字段不合法即整体拒绝（文档 8.4），返回错误信息或 null */
-export function validateImport(data: unknown): string | null {
-  if (typeof data !== 'object' || data == null) return '文件不是合法的 JSON 对象';
+/** 导入结构校验：返回错误码或 null，供 i18n 层与测试按需本地化 */
+export function validateImportCode(data: unknown): ImportValidationErrorCode | null {
+  if (typeof data !== 'object' || data == null) return 'invalidJsonObject';
   const d = data as Partial<ExportBundle>;
-  if (d.app !== 'vesper') return '不是 Vesper 导出的文件';
+  if (d.app !== 'vesper') return 'notVesperFile';
   if (
     !Number.isInteger(d.schemaVersion) ||
     d.schemaVersion! < 1 ||
     d.schemaVersion! > SCHEMA_VERSION
   ) {
-    return '不支持此备份版本';
+    return 'unsupportedVersion';
   }
   const settings = d.settings;
   const modes = ['preview', 'auto', 'warn-only'];
@@ -643,11 +650,12 @@ export function validateImport(data: unknown): string | null {
       typeof settings.showPasteTextPreview !== 'boolean') ||
     (settings.autoCheckUpdate !== undefined && typeof settings.autoCheckUpdate !== 'boolean') ||
     (settings.installDir !== undefined && typeof settings.installDir !== 'string') ||
-    (settings.enableStats !== undefined && typeof settings.enableStats !== 'boolean')
+    (settings.enableStats !== undefined && typeof settings.enableStats !== 'boolean') ||
+    (settings.locale !== undefined && typeof settings.locale !== 'string')
   ) {
-    return '设置结构不合法';
+    return 'invalidSettings';
   }
-  if (!Array.isArray(d.schemes) || d.schemes.length === 0) return '缺少方案列表';
+  if (!Array.isArray(d.schemes) || d.schemes.length === 0) return 'missingSchemes';
   const schemeIds = new Set<string>();
   for (const s of d.schemes) {
     if (
@@ -659,7 +667,7 @@ export function validateImport(data: unknown): string | null {
       typeof s.isDefault !== 'boolean' ||
       !Array.isArray(s.rules)
     ) {
-      return '方案结构不合法';
+      return 'invalidScheme';
     }
     schemeIds.add(s.id);
     const ruleIds = new Set<string>();
@@ -682,22 +690,22 @@ export function validateImport(data: unknown): string | null {
           (!r.maskKeep ||
             ![r.maskKeep.head, r.maskKeep.tail].every((n) => Number.isSafeInteger(n) && n >= 0)))
       ) {
-        return '规则结构不合法';
+        return 'invalidRule';
       }
-      if (r.type === 'builtin' && !getDetector(r.pattern)) return '未知的内置检测器';
+      if (r.type === 'builtin' && !getDetector(r.pattern)) return 'unknownBuiltin';
       if (r.type === 'regex') {
         try {
           let flags = r.regexFlags ?? 'g';
           if (!flags.includes('g')) flags += 'g';
           new RegExp(r.pattern, flags);
         } catch {
-          return '规则中包含无效的正则表达式';
+          return 'invalidRegex';
         }
       }
       ruleIds.add(r.id);
     }
   }
-  if (!Array.isArray(d.sites)) return '缺少站点列表';
+  if (!Array.isArray(d.sites)) return 'missingSites';
   const categories = ['ai', 'search', 'translate', 'custom'];
   const siteIds = new Set<string>();
   for (const s of d.sites) {
@@ -719,18 +727,26 @@ export function validateImport(data: unknown): string | null {
       (s.category !== undefined && !categories.includes(s.category)) ||
       (s.selector !== undefined && typeof s.selector !== 'string')
     ) {
-      return '站点结构不合法';
+      return 'invalidSite';
     }
     siteIds.add(s.id);
   }
   return null;
 }
 
+/** 导入结构校验：任一字段不合法即整体拒绝（文档 8.4），返回本地化错误信息或 null */
+export function validateImport(data: unknown, locale?: LocaleCode): string | null {
+  const code = validateImportCode(data);
+  if (!code) return null;
+  const resolved = resolveLocale(locale);
+  return getTranslator(resolved).m.validation[code];
+}
+
 export async function importAll(bundle: ExportBundle): Promise<void> {
-  const err = validateImport(bundle);
+  const current = await getSettings();
+  const err = validateImport(bundle, resolveLocale(current?.locale));
   if (err) throw new Error(err);
   await navigator.locks.request('vesper:settings', async () => {
-    const current = await getSettings();
     let seenDefault = false;
     const normalizedSchemes = bundle.schemes.map((s) => {
       if (s.isDefault && !seenDefault) {
@@ -765,6 +781,7 @@ export async function importAll(bundle: ExportBundle): Promise<void> {
       showPasteTextPreview: bundle.settings.showPasteTextPreview ?? false,
       enableStats: bundle.settings.enableStats ?? false,
       dailyCount: current?.dailyCount ?? { date: today(), count: 0 },
+      locale: resolveLocale(bundle.settings.locale ?? current?.locale),
     };
     await chrome.storage.local.set({
       [KEYS.schemes]: normalizedSchemes,

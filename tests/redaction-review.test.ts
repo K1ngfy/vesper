@@ -165,8 +165,9 @@ describe('rule name resolution and legacy fallback', () => {
     );
     expect(resolveRuleName({ name: '', type: 'keyword', pattern: '内部项目' })).toBe('内部项目');
     expect(resolveRuleName({ name: '   ', type: 'regex', pattern: 'EMP-\\d+' })).toBe('EMP-\\d+');
-    expect(resolveRuleName({ name: '', type: 'builtin', pattern: 'email' })).toBe('邮箱');
-    expect(resolveRuleName({ name: '', type: 'keyword', pattern: '' })).toBe('未命名规则');
+    expect(resolveRuleName({ name: '', type: 'builtin', pattern: 'email' })).toBe('Email Address');
+    expect(resolveRuleName({ name: '', type: 'builtin', pattern: 'email' }, 'zh-CN')).toBe('邮箱');
+    expect(resolveRuleName({ name: '', type: 'keyword', pattern: '' })).toBe('Unnamed Rule');
   });
 
   it('populates resolved rule names in engine hits and RedactionReview rules', () => {
@@ -191,9 +192,9 @@ describe('rule name resolution and legacy fallback', () => {
     const r = review('星辰科技联系 a@example.com', [legacyKeyword, legacyBuiltin]);
     expect(r.rules).toEqual([
       { id: 'legacy-kw', name: '星辰科技', count: 1 },
-      { id: 'legacy-email', name: '邮箱', count: 1 },
+      { id: 'legacy-email', name: 'Email Address', count: 1 },
     ]);
-    expect(r.result.hits.map((h) => h.ruleName)).toEqual(['星辰科技', '邮箱']);
+    expect(r.result.hits.map((h) => h.ruleName)).toEqual(['星辰科技', 'Email Address']);
   });
 
   it('guards against empty hit.ruleName payloads in RedactionReview', () => {
@@ -212,7 +213,7 @@ describe('rule name resolution and legacy fallback', () => {
       mapping: { '[X]': 'secret' },
       durationMs: 1,
     });
-    expect(r.rules).toEqual([{ id: 'r1', name: '未命名规则', count: 1 }]);
+    expect(r.rules).toEqual([{ id: 'r1', name: 'Unnamed Rule', count: 1 }]);
   });
 });
 

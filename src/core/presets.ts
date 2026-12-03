@@ -104,7 +104,7 @@ export function createDefaultScheme(): Scheme {
   const now = Date.now();
   return {
     id: genId(),
-    name: '默认方案',
+    name: 'Default Scheme',
     isDefault: true,
     enabled: true,
     rules: ALL_ORDERED_BUILTINS.map((id) => createBuiltinRule(id, DEFAULT_ENABLED.includes(id))),
@@ -188,35 +188,35 @@ export const PRESET_HOST_CATEGORY: Record<string, SiteCategory> = Object.fromEnt
 
 /** 规范化 host → 显示名映射（键不带通配前缀，查找用 normalizeHost(host)） */
 export const SITE_DISPLAY_NAMES: Record<string, string> = {
-  // AI 助手
+  // AI Assistants
   'chatgpt.com': 'ChatGPT',
   'claude.ai': 'Claude',
   'gemini.google.com': 'Gemini',
   'deepseek.com': 'DeepSeek',
   'kimi.com': 'Kimi',
-  'hailuoai.com': '海螺AI',
-  'doubao.com': '豆包',
-  'tongyi.com': '通义千问',
-  'yiyan.baidu.com': '文心一言',
-  'chatglm.cn': '智谱清言',
-  'xinghuo.xfyun.cn': '讯飞星火',
-  'yuanbao.tencent.com': '腾讯元宝',
+  'hailuoai.com': 'Hailuo AI',
+  'doubao.com': 'Doubao',
+  'tongyi.com': 'Qwen',
+  'yiyan.baidu.com': 'ERNIE Bot',
+  'chatglm.cn': 'Zhipu Qingyan',
+  'xinghuo.xfyun.cn': 'iFlytek Spark',
+  'yuanbao.tencent.com': 'Tencent Yuanbao',
   'copilot.microsoft.com': 'Copilot',
   'perplexity.ai': 'Perplexity',
   'poe.com': 'Poe',
   'you.com': 'You.com',
-  // 搜索
+  // Search
   'google.com': 'Google',
   'bing.com': 'Bing',
-  'baidu.com': '百度',
-  'sogou.com': '搜狗',
-  'so.com': '360搜索',
+  'baidu.com': 'Baidu',
+  'sogou.com': 'Sogou',
+  'so.com': '360 Search',
   'duckduckgo.com': 'DuckDuckGo',
-  // 翻译
-  'translate.google.com': 'Google 翻译',
+  // Translation
+  'translate.google.com': 'Google Translate',
   'deepl.com': 'DeepL',
-  'fanyi.baidu.com': '百度翻译',
-  'fanyi.youdao.com': '有道翻译',
-  'fanyi.qq.com': '腾讯翻译',
-  'fanyi.volcengine.com': '火山翻译',
+  'fanyi.baidu.com': 'Baidu Translate',
+  'fanyi.youdao.com': 'Youdao Translate',
+  'fanyi.qq.com': 'Tencent Translate',
+  'fanyi.volcengine.com': 'Volcano Translate',
 };

@@ -9,10 +9,10 @@
  *   与引擎的"含令牌即跳过"双保险，杜绝二次替换。
  * - 可选的 validator 在本地校验正则匹配出的值。
  */
-import { zhCN } from '../i18n/zh-CN';
+import { en } from '../i18n/locales/en';
 import type { Detector, BuiltinDetectorId } from './types';
 
-const detectorText = zhCN.detectors;
+const detectorText = en.detectors;
 
 function passesLuhn(value: string): boolean {
   const digits = value.replace(/[ -]/g, '');
@@ -233,8 +233,8 @@ function isValidUserHost(value: string): boolean {
 export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
   email: {
     id: 'email',
-    name: '邮箱',
-    description: '识别 name@company.com 形式的邮箱地址',
+    category: 'personal',
+    ...detectorText.email,
     patterns: [
       {
         source:
@@ -247,8 +247,8 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   phone_cn: {
     id: 'phone_cn',
-    name: '中国手机号',
-    description: '1 开头的 11 位手机号，支持 +86 前缀及空格/连字符分隔',
+    category: 'personal',
+    ...detectorText.phone_cn,
     // 前后断言防止误匹配更长数字串（如 18 位身份证号）的片段
     patterns: [
       { source: '(?<!\\d)(?:\\+86[\\s-]?)?1[3-9]\\d[\\s-]?\\d{4}[\\s-]?\\d{4}(?!\\d)', flags: 'g' },
@@ -258,8 +258,8 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   ipv4: {
     id: 'ipv4',
-    name: 'IPv4 地址',
-    description: '点分十进制 IPv4，含 0-255 范围约束',
+    category: 'network',
+    ...detectorText.ipv4,
     patterns: [
       {
         source:
@@ -272,6 +272,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   public_ipv4: {
     id: 'public_ipv4',
+    category: 'network',
     ...detectorText.public_ipv4,
     patterns: [
       {
@@ -287,6 +288,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   ipv6: {
     id: 'ipv6',
+    category: 'network',
     ...detectorText.ipv6,
     patterns: [
       {
@@ -301,6 +303,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   mac_address: {
     id: 'mac_address',
+    category: 'network',
     ...detectorText.mac_address,
     patterns: [
       {
@@ -315,6 +318,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   home_username: {
     id: 'home_username',
+    category: 'network',
     ...detectorText.home_username,
     patterns: [
       {
@@ -337,6 +341,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   cloud_bucket: {
     id: 'cloud_bucket',
+    category: 'network',
     ...detectorText.cloud_bucket,
     patterns: [
       {
@@ -365,6 +370,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   iban: {
     id: 'iban',
+    category: 'personal',
     ...detectorText.iban,
     patterns: [
       {
@@ -380,6 +386,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   us_ssn: {
     id: 'us_ssn',
+    category: 'personal',
     ...detectorText.us_ssn,
     patterns: [
       { source: '(?<![\\d-])\\d{3}-\\d{2}-\\d{4}(?![\\d-])', flags: 'g' },
@@ -397,6 +404,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   user_host: {
     id: 'user_host',
+    category: 'network',
     ...detectorText.user_host,
     patterns: [
       {
@@ -418,6 +426,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   passport: {
     id: 'passport',
+    category: 'personal',
     ...detectorText.passport,
     patterns: [
       {
@@ -434,6 +443,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   birthday: {
     id: 'birthday',
+    category: 'personal',
     ...detectorText.birthday,
     patterns: [
       {
@@ -450,6 +460,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   device_serial: {
     id: 'device_serial',
+    category: 'network',
     ...detectorText.device_serial,
     patterns: [
       {
@@ -466,8 +477,8 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   openai_key: {
     id: 'openai_key',
-    name: 'OpenAI 风格 Key',
-    description: 'sk-... / sk-proj-... / sk-ant-... / sk-or-... 形式的 API Key',
+    category: 'credentials',
+    ...detectorText.openai_key,
     patterns: [
       {
         source: '\\bsk-(?:ant-|proj-|or-|svcacct-|admin-)?[A-Za-z0-9_-]{8,}\\b',
@@ -479,6 +490,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   cloud_dev_token: {
     id: 'cloud_dev_token',
+    category: 'credentials',
     ...detectorText.cloud_dev_token,
     patterns: [
       {
@@ -507,6 +519,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   crypto_key: {
     id: 'crypto_key',
+    category: 'credentials',
     ...detectorText.crypto_key,
     patterns: [
       {
@@ -536,6 +549,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   seed_phrase: {
     id: 'seed_phrase',
+    category: 'credentials',
     ...detectorText.seed_phrase,
     patterns: [
       {
@@ -552,16 +566,16 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   aws_ak: {
     id: 'aws_ak',
-    name: 'AWS Access Key',
-    description: 'AKIA/ASIA 开头 + 16 位大写字母数字',
+    category: 'credentials',
+    ...detectorText.aws_ak,
     patterns: [{ source: '\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b', flags: 'g' }],
     defaultReplacement: '[AWS_KEY_n]',
   },
 
   github_token: {
     id: 'github_token',
-    name: 'GitHub Token',
-    description: 'ghp_/gho_ 等经典 Token 与 github_pat_ 细粒度 Token',
+    category: 'credentials',
+    ...detectorText.github_token,
     patterns: [
       {
         source: '\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\\b|\\bgithub_pat_[A-Za-z0-9_]{16,}\\b',
@@ -573,6 +587,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   google_key: {
     id: 'google_key',
+    category: 'credentials',
     ...detectorText.google_key,
     patterns: [{ source: '(?<![\\w-])AIza[\\w-]{35}(?![\\w-])', flags: 'g' }],
     defaultReplacement: '[GOOGLE_KEY_n]',
@@ -581,6 +596,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   slack_token: {
     id: 'slack_token',
+    category: 'credentials',
     ...detectorText.slack_token,
     patterns: [
       {
@@ -600,6 +616,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   gitlab_token: {
     id: 'gitlab_token',
+    category: 'credentials',
     ...detectorText.gitlab_token,
     patterns: [
       {
@@ -614,8 +631,8 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   jwt: {
     id: 'jwt',
-    name: 'JWT',
-    description: 'eyJ 开头的三段式 JSON Web Token',
+    category: 'credentials',
+    ...detectorText.jwt,
     patterns: [
       {
         source: '\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{5,}\\b',
@@ -627,8 +644,8 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   private_key: {
     id: 'private_key',
-    name: '私钥块',
-    description: '-----BEGIN ... PRIVATE KEY----- 整块（含多行）',
+    category: 'credentials',
+    ...detectorText.private_key,
     patterns: [
       {
         source:
@@ -641,14 +658,15 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   id_card_cn: {
     id: 'id_card_cn',
-    name: '中国身份证号',
-    description: '18 位身份证号（末位可为 X），宽松匹配不校验校验码',
+    category: 'personal',
+    ...detectorText.id_card_cn,
     patterns: [{ source: '(?<!\\d)\\d{17}[\\dXx](?!\\d)', flags: 'g' }],
     defaultReplacement: '[ID_n]',
   },
 
   id_card_cn_strict: {
     id: 'id_card_cn_strict',
+    category: 'personal',
     ...detectorText.id_card_cn_strict,
     patterns: [{ source: '(?<![\\w-])\\d{17}[\\dXx](?![\\w-])', flags: 'g' }],
     validator: isValidChineseId,
@@ -658,6 +676,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   bank_card_luhn: {
     id: 'bank_card_luhn',
+    category: 'personal',
     ...detectorText.bank_card_luhn,
     patterns: [
       {
@@ -673,8 +692,8 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   db_conn: {
     id: 'db_conn',
-    name: '连接串密码',
-    description: 'password=... 与 ://user:pass@host 中的密码段（仅替换密码）',
+    category: 'credentials',
+    ...detectorText.db_conn,
     patterns: [
       // 无引号 key=value / "password": value 形式：仅替换值（第 2 组），排除换行及对象/数组/括号结构定界符
       {
@@ -702,8 +721,8 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   bearer: {
     id: 'bearer',
-    name: 'Bearer Token',
-    description: 'Authorization: Bearer ... 的 token 段（仅替换 token）',
+    category: 'credentials',
+    ...detectorText.bearer,
     patterns: [
       {
         source: '(Authorization[\'"]?\\s*:\\s*[\'"]?Bearer\\s+)([A-Za-z0-9._~+/=\\-]+)',
@@ -716,6 +735,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   cookie_auth: {
     id: 'cookie_auth',
+    category: 'credentials',
     ...detectorText.cookie_auth,
     patterns: [
       {
@@ -736,6 +756,7 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   cjk_secret: {
     id: 'cjk_secret',
+    category: 'credentials',
     ...detectorText.cjk_secret,
     patterns: [
       {
@@ -752,8 +773,8 @@ export const DETECTORS: Record<BuiltinDetectorId, Detector> = {
 
   generic_secret: {
     id: 'generic_secret',
-    name: '通用密钥赋值',
-    description: 'api_key|secret|token|passwd 等键的值部分（仅替换值）',
+    category: 'credentials',
+    ...detectorText.generic_secret,
     // 注意：按文档定义不含裸 "key"，避免与 openai_key 等具体检测器冲突；
     // 值字符类排除内部令牌字符及 JSON/YAML 结构定界符，防止包住已替换产物或对象/数组括号。
     patterns: [

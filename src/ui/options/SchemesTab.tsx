@@ -8,7 +8,7 @@ import { applyRuleModeChange } from '../../core/engine';
 import { genId } from '../../core/presets';
 import type { Rule, Scheme } from '../../core/types';
 import { ensureSeeded, getSchemes, getSettings, saveSchemes, updateSettings } from '../../storage';
-import { t } from '../../i18n';
+import { useI18n } from '../../i18n';
 import Toggle from '../Toggle';
 import RuleCard, { RULE_ROW_COLS } from './RuleCard';
 import AddRuleModal, { type ModalRuleKind } from './AddRuleModal';
@@ -18,6 +18,7 @@ type RuleModalState =
   { mode: 'add'; initialType: ModalRuleKind } | { mode: 'edit'; rule: Rule } | null;
 
 export default function SchemesTab() {
+  const { m, text, formatNumber, schemeDisplayName } = useI18n();
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [schemeName, setSchemeName] = useState('');
@@ -43,15 +44,16 @@ export default function SchemesTab() {
         setSchemes(list);
         const initial = list.find((s) => s.isDefault) ?? list[0];
         setSelectedId(initial?.id ?? '');
-        setSchemeName(initial?.name ?? '');
+        setSchemeName(initial ? schemeDisplayName(initial) : '');
       });
   }, []);
 
   const selected = schemes.find((s) => s.id === selectedId);
+  const selectedDisplayName = selected ? schemeDisplayName(selected) : '';
 
   useEffect(() => {
-    setSchemeName(selected?.name ?? '');
-  }, [selected?.id]);
+    setSchemeName(selectedDisplayName);
+  }, [selected?.id, selectedDisplayName]);
 
   // 卸载时落盘未提交的方案名防抖修改，防止切换 Tab 时丢失
   useEffect(() => {
@@ -62,7 +64,7 @@ export default function SchemesTab() {
         const id = selectedIdRef.current;
         const name = schemeNameRef.current;
         const target = schemesRef.current.find((s) => s.id === id);
-        if (target && target.name !== name) {
+        if (target && target.name !== name && name !== schemeDisplayName(target)) {
           const next = schemesRef.current.map((s) =>
             s.id === id ? { ...s, name, updatedAt: Date.now() } : s,
           );
@@ -164,11 +166,13 @@ export default function SchemesTab() {
   }
 
   function addScheme() {
-    if (selected) commitSchemeName(selected.id, schemeName);
+    if (selected && schemeName !== schemeDisplayName(selected)) {
+      commitSchemeName(selected.id, schemeName);
+    }
     const now = Date.now();
     const s: Scheme = {
       id: genId(),
-      name: `新方案 ${schemes.length + 1}`,
+      name: text('options.newSchemeName', { index: schemes.length + 1 }),
       isDefault: schemes.length === 0,
       enabled: true,
       rules: [],
@@ -182,12 +186,14 @@ export default function SchemesTab() {
 
   function duplicateScheme() {
     if (!selected) return;
-    commitSchemeName(selected.id, schemeName);
+    if (schemeName !== schemeDisplayName(selected)) {
+      commitSchemeName(selected.id, schemeName);
+    }
     const current = schemesRef.current.find((s) => s.id === selected.id) ?? selected;
     const copy: Scheme = {
       ...current,
       id: genId(),
-      name: `${current.name} 副本`,
+      name: text('options.duplicateSchemeName', { name: schemeDisplayName(current) }),
       isDefault: false,
       rules: current.rules.map((r) => ({ ...r, id: genId() })),
       updatedAt: Date.now(),
@@ -201,7 +207,9 @@ export default function SchemesTab() {
     if (!selected || schemes.length <= 1) return;
     if (
       selected.rules.length > 0 &&
-      !window.confirm(t.options.deleteSchemeConfirm(schemeName || selected.name))
+      !window.confirm(
+        text('options.deleteSchemeConfirm', { name: schemeName || schemeDisplayName(selected) }),
+      )
     ) {
       return;
     }
@@ -254,13 +262,13 @@ export default function SchemesTab() {
   }
 
   const filterChips: { id: RuleFilter; label: string; count: number }[] = [
-    { id: 'all', label: t.options.filterAll, count: counts.all },
-    { id: 'keyword', label: t.options.ruleTypeKeyword, count: counts.keyword },
-    { id: 'regex', label: t.options.ruleTypeRegex, count: counts.regex },
-    { id: 'builtin', label: t.options.ruleTypeBuiltin, count: counts.builtin },
-    { id: 'quickWord', label: t.options.ruleTypeQuickWord, count: counts.quickWord },
-    { id: 'enabled', label: t.options.filterEnabled, count: counts.enabled },
-    { id: 'disabled', label: t.options.filterDisabled, count: counts.disabled },
+    { id: 'all', label: m.options.filterAll, count: counts.all },
+    { id: 'keyword', label: m.options.ruleTypeKeyword, count: counts.keyword },
+    { id: 'regex', label: m.options.ruleTypeRegex, count: counts.regex },
+    { id: 'builtin', label: m.options.ruleTypeBuiltin, count: counts.builtin },
+    { id: 'quickWord', label: m.options.ruleTypeQuickWord, count: counts.quickWord },
+    { id: 'enabled', label: m.options.filterEnabled, count: counts.enabled },
+    { id: 'disabled', label: m.options.filterDisabled, count: counts.disabled },
   ];
 
   return (
@@ -269,14 +277,14 @@ export default function SchemesTab() {
       <aside className="w-56 shrink-0 rounded-lg border border-[var(--vesper-border)] bg-neutral-50/70 p-3">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--vesper-text-dim)]">
-            {t.options.schemeListTitle}
+            {m.options.schemeListTitle}
           </span>
           <button
             type="button"
             className="rounded-md border border-[var(--vesper-border)] bg-white px-2 py-1 text-xs font-medium text-black transition-colors hover:border-black hover:bg-neutral-100"
             onClick={addScheme}
           >
-            {t.options.newScheme}
+            {m.options.newScheme}
           </button>
         </div>
         <div className="space-y-1">
@@ -285,26 +293,28 @@ export default function SchemesTab() {
               key={s.id}
               type="button"
               onClick={() => {
-                if (selected) commitSchemeName(selected.id, schemeName);
+                if (selected && schemeName !== schemeDisplayName(selected)) {
+                  commitSchemeName(selected.id, schemeName);
+                }
                 setSelectedId(s.id);
               }}
-              className={`flex w-full items-center gap-1.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors ${
+              className={`flex w-full items-center gap-1.5 rounded-md px-2.5 py-2 text-start text-sm transition-colors ${
                 s.id === selectedId
                   ? 'border border-black bg-white font-medium text-black shadow-xs'
                   : 'border border-transparent text-neutral-700 hover:bg-white/80'
               }`}
             >
-              <span className="min-w-0 flex-1 truncate">{s.name}</span>
+              <span className="min-w-0 flex-1 truncate">{schemeDisplayName(s)}</span>
               <span className="shrink-0 font-mono text-[10px] text-[var(--vesper-text-dim)]">
-                {s.rules.length}
+                {formatNumber(s.rules.length)}
               </span>
               {s.isDefault && (
                 <span className="shrink-0 rounded bg-[var(--vesper-accent)]/15 px-1 text-[10px] text-[var(--vesper-accent)]">
-                  {t.common.defaultTag}
+                  {m.common.defaultTag}
                 </span>
               )}
               {!s.enabled && (
-                <span className="shrink-0 text-[10px] text-neutral-400">{t.common.disabled}</span>
+                <span className="shrink-0 text-[10px] text-neutral-400">{m.common.disabled}</span>
               )}
             </button>
           ))}
@@ -321,11 +331,15 @@ export default function SchemesTab() {
                 className="min-w-[180px] flex-1 rounded-md border border-[var(--vesper-border)] bg-white px-3 py-1.5 text-sm font-medium outline-none focus:border-black"
                 value={schemeName}
                 onChange={(e) => onSchemeNameChange(e.target.value)}
-                onBlur={() => commitSchemeName(selected.id, schemeName)}
+                onBlur={() => {
+                  if (schemeName !== schemeDisplayName(selected)) {
+                    commitSchemeName(selected.id, schemeName);
+                  }
+                }}
               />
               <label className="flex items-center gap-1.5 px-1 text-xs text-[var(--vesper-text-dim)]">
                 <Toggle checked={selected.enabled} onChange={(v) => updateScheme({ enabled: v })} />
-                {t.common.enable}
+                {m.common.enable}
               </label>
               {!selected.isDefault && (
                 <button
@@ -333,7 +347,7 @@ export default function SchemesTab() {
                   className="rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-xs hover:border-black"
                   onClick={setDefault}
                 >
-                  {t.common.setDefault}
+                  {m.common.setDefault}
                 </button>
               )}
               <button
@@ -341,42 +355,42 @@ export default function SchemesTab() {
                 className="rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 text-xs hover:border-black"
                 onClick={duplicateScheme}
               >
-                {t.common.duplicate}
+                {m.common.duplicate}
               </button>
               <button
                 type="button"
                 disabled={schemes.length <= 1}
-                title={schemes.length <= 1 ? t.options.cannotDeleteLastScheme : t.common.delete}
+                title={schemes.length <= 1 ? m.options.cannotDeleteLastScheme : m.common.delete}
                 className="rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-500 hover:border-black hover:text-black disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => void deleteScheme()}
               >
-                {t.common.delete}
+                {m.common.delete}
               </button>
             </div>
 
             {/* 主操作栏：高对比度「添加规则」入口 */}
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--vesper-border)] bg-neutral-50/80 px-3 py-2.5">
-              <span className="text-xs font-semibold text-black">{t.options.addRuleLabel}</span>
+              <span className="text-xs font-semibold text-black">{m.options.addRuleLabel}</span>
               <button
                 type="button"
                 className="rounded-md bg-black px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
                 onClick={() => setModal({ mode: 'add', initialType: 'keyword' })}
               >
-                {t.options.addKeyword}
+                {m.options.addKeyword}
               </button>
               <button
                 type="button"
                 className="rounded-md bg-black px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
                 onClick={() => setModal({ mode: 'add', initialType: 'regex' })}
               >
-                {t.options.addRegex}
+                {m.options.addRegex}
               </button>
               <button
                 type="button"
                 className="rounded-md bg-black px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
                 onClick={() => setModal({ mode: 'add', initialType: 'builtin' })}
               >
-                {t.options.addBuiltin}
+                {m.options.addBuiltin}
               </button>
               <button
                 type="button"
@@ -384,10 +398,10 @@ export default function SchemesTab() {
                 className="rounded-md bg-black px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
                 onClick={() => setModal({ mode: 'add', initialType: 'quickWord' })}
               >
-                {t.options.addQuickWord}
+                {m.options.addQuickWord}
               </button>
-              <span className="ml-auto text-[11px] text-[var(--vesper-text-dim)]">
-                {t.options.dragToSort}
+              <span className="ms-auto text-[11px] text-[var(--vesper-text-dim)]">
+                {m.options.dragToSort}
               </span>
             </div>
 
@@ -404,7 +418,7 @@ export default function SchemesTab() {
                   }`}
                   onClick={() => setFilter(id)}
                 >
-                  {label} · {count}
+                  {label} · {formatNumber(count)}
                 </button>
               ))}
             </div>
@@ -417,22 +431,22 @@ export default function SchemesTab() {
               <div
                 className={`grid ${RULE_ROW_COLS} items-center gap-3 bg-neutral-50 px-3 py-2 text-[11px] font-medium text-[var(--vesper-text-dim)]`}
               >
-                <span>{t.options.ruleColOrder}</span>
-                <span>{t.options.ruleColType}</span>
-                <span>{t.options.ruleColName}</span>
-                <span>{t.options.ruleColSummary}</span>
-                <span>{t.options.ruleColMode}</span>
-                <span>{t.options.ruleColStatus}</span>
-                <span className="text-right">{t.options.ruleColActions}</span>
+                <span>{m.options.ruleColOrder}</span>
+                <span>{m.options.ruleColType}</span>
+                <span>{m.options.ruleColName}</span>
+                <span>{m.options.ruleColSummary}</span>
+                <span>{m.options.ruleColMode}</span>
+                <span>{m.options.ruleColStatus}</span>
+                <span className="text-end">{m.options.ruleColActions}</span>
               </div>
 
               {selected.rules.length === 0 ? (
                 <div className="border-t border-[var(--vesper-border)] py-10 text-center text-sm text-[var(--vesper-text-dim)]">
-                  {t.options.noRulesYet}
+                  {m.options.noRulesYet}
                 </div>
               ) : filteredRules.length === 0 ? (
                 <div className="border-t border-[var(--vesper-border)] py-10 text-center text-sm text-[var(--vesper-text-dim)]">
-                  {t.options.noRulesMatchFilter}
+                  {m.options.noRulesMatchFilter}
                 </div>
               ) : (
                 filteredRules.map(({ rule, index }) => (
@@ -484,7 +498,7 @@ export default function SchemesTab() {
           </>
         ) : (
           <div className="py-16 text-center text-sm text-[var(--vesper-text-dim)]">
-            {t.options.createSchemeFirst}
+            {m.options.createSchemeFirst}
           </div>
         )}
       </section>

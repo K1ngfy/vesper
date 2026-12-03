@@ -18,16 +18,15 @@
 import { getDetector } from './detectors';
 import { createTokenAllocator, tokenKind, type TokenAllocator } from './tokenization';
 import type { DesensitizeResult, Detector, Hit, ReplaceMode, Rule, Scheme } from './types';
-import { zhCN } from '../i18n/zh-CN';
+import { getTranslator } from '../i18n/store';
+import type { LocaleCode } from '../i18n/types';
 
-/** 解析规则展示名：优先使用用户配置的名称，历史未命名规则按检测器名或匹配内容兜底 */
-export function resolveRuleName(rule: Pick<Rule, 'name' | 'type' | 'pattern'>): string {
-  const trimmed = rule.name?.trim();
-  if (trimmed) return trimmed;
-  if (rule.type === 'builtin') {
-    return getDetector(rule.pattern)?.name || rule.pattern.trim() || zhCN.options.ruleUnnamed;
-  }
-  return rule.pattern?.trim() || zhCN.options.ruleUnnamed;
+/** Resolve display name for a rule, keeping user custom names untranslated. */
+export function resolveRuleName(
+  rule: Pick<Rule, 'name' | 'type' | 'pattern'>,
+  locale?: LocaleCode,
+): string {
+  return getTranslator(locale).ruleDisplayName(rule);
 }
 
 const TOKEN_START = '\uE000';
@@ -98,7 +97,7 @@ function compileRule(rule: Rule): CompiledPattern[] {
     }
     case 'builtin': {
       const det = getDetector(rule.pattern);
-      if (!det) throw new Error(`未知内置检测器: ${rule.pattern}`);
+      if (!det) throw new Error(`Unknown built-in detector: ${rule.pattern}`);
       return det.patterns.map((p) => ({
         regex: new RegExp(p.source, p.flags),
         group: p.group,

@@ -5,7 +5,6 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { getDetector } from '../../core/detectors';
-import { SITE_DISPLAY_NAMES } from '../../core/presets';
 import {
   aggregateStats,
   createEmptyStatsStore,
@@ -22,30 +21,32 @@ import {
   STATS_KEY,
   type Settings,
 } from '../../storage';
-import { t } from '../../i18n';
+import { useI18n } from '../../i18n';
 
 interface Props {
   onGoSettings?: () => void;
 }
 
-function formatRuleLabel(key: string): string {
-  if (key === CUSTOM_RULE_KEY) return t.options.statsCustomRuleLabel;
-  return getDetector(key)?.name ?? t.options.statsCustomRuleLabel;
-}
-
-function formatSiteDisplay(site: string): { primary: string; secondary?: string } {
-  if (site === WORKBENCH_SITE_KEY) return { primary: t.options.statsWorkbenchLabel };
-  const display = SITE_DISPLAY_NAMES[site];
-  if (display && display.toLowerCase() !== site.toLowerCase()) {
-    return { primary: display, secondary: site };
-  }
-  return { primary: site };
-}
-
 export default function StatsTab({ onGoSettings }: Props) {
+  const { m, text, pluralMessage, formatNumber, formatShortDate, detectorName, siteDisplayName } =
+    useI18n();
   const [rangeDays, setRangeDays] = useState<7 | 30>(7);
   const [store, setStore] = useState<StatsStore>(createEmptyStatsStore);
   const [enabled, setEnabled] = useState<boolean | null>(null);
+
+  function formatRuleLabel(key: string): string {
+    if (key === CUSTOM_RULE_KEY) return m.options.statsCustomRuleLabel;
+    return detectorName(key) ?? getDetector(key)?.name ?? m.options.statsCustomRuleLabel;
+  }
+
+  function formatSiteDisplay(site: string): { primary: string; secondary?: string } {
+    if (site === WORKBENCH_SITE_KEY) return { primary: m.options.statsWorkbenchLabel };
+    const display = siteDisplayName(site);
+    if (display && display.toLowerCase() !== site.toLowerCase()) {
+      return { primary: display, secondary: site };
+    }
+    return { primary: site };
+  }
 
   useEffect(() => {
     void ensureSeeded()
@@ -79,7 +80,7 @@ export default function StatsTab({ onGoSettings }: Props) {
   const hasAnyData = Object.keys(store.days).length > 0;
 
   async function onClearStats() {
-    if (!window.confirm(t.options.statsClearConfirm)) return;
+    if (!window.confirm(m.options.statsClearConfirm)) return;
     await clearStats();
     setStore(createEmptyStatsStore());
   }
@@ -87,14 +88,14 @@ export default function StatsTab({ onGoSettings }: Props) {
   if (enabled === false) {
     return (
       <div className="max-w-2xl rounded-lg border border-[var(--vesper-border)] bg-white p-6 text-sm">
-        <p className="text-[var(--vesper-text-dim)]">{t.options.statsDisabledHint}</p>
+        <p className="text-[var(--vesper-text-dim)]">{m.options.statsDisabledHint}</p>
         {onGoSettings && (
           <button
             type="button"
             onClick={onGoSettings}
             className="mt-4 rounded-md bg-[var(--vesper-accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
           >
-            {t.options.statsGoSettings}
+            {m.options.statsGoSettings}
           </button>
         )}
       </div>
@@ -121,7 +122,7 @@ export default function StatsTab({ onGoSettings }: Props) {
                   : 'text-[var(--vesper-text-dim)] hover:text-[var(--vesper-text)]'
               }`}
             >
-              {days === 7 ? t.options.statsRange7 : t.options.statsRange30}
+              {days === 7 ? m.options.statsRange7 : m.options.statsRange30}
             </button>
           ))}
         </div>
@@ -133,7 +134,7 @@ export default function StatsTab({ onGoSettings }: Props) {
           onClick={() => void onClearStats()}
           className="rounded-md border border-[var(--vesper-border)] bg-white px-3 py-1 text-xs text-[var(--vesper-text-dim)] transition-colors hover:border-black hover:text-[var(--vesper-text)] disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {t.options.statsClearBtn}
+          {m.options.statsClearBtn}
         </button>
       </div>
 
@@ -141,32 +142,41 @@ export default function StatsTab({ onGoSettings }: Props) {
       <div className="grid grid-cols-3 gap-3">
         <div className="rounded-lg border border-[var(--vesper-border)] bg-white px-4 py-3">
           <div className="text-[11px] text-[var(--vesper-text-dim)]">
-            {t.options.statsTotalRedactions}
+            {m.options.statsTotalRedactions}
           </div>
           <div className="mt-1 flex items-baseline gap-1">
-            <span className="text-2xl font-semibold tracking-tight">{data.totalRedactions}</span>
+            <span className="text-2xl font-semibold tracking-tight">
+              {formatNumber(data.totalRedactions)}
+            </span>
             <span className="text-xs text-[var(--vesper-text-dim)]">
-              {t.options.statsUnitTimes}
+              {pluralMessage(m.options.statsUnitTimes, data.totalRedactions)}
             </span>
           </div>
         </div>
         <div className="rounded-lg border border-[var(--vesper-border)] bg-white px-4 py-3">
           <div className="text-[11px] text-[var(--vesper-text-dim)]">
-            {t.options.statsTotalHits}
+            {m.options.statsTotalHits}
           </div>
           <div className="mt-1 flex items-baseline gap-1">
-            <span className="text-2xl font-semibold tracking-tight">{data.totalHits}</span>
-            <span className="text-xs text-[var(--vesper-text-dim)]">{t.options.statsUnitHits}</span>
+            <span className="text-2xl font-semibold tracking-tight">
+              {formatNumber(data.totalHits)}
+            </span>
+            <span className="text-xs text-[var(--vesper-text-dim)]">
+              {pluralMessage(m.options.statsUnitHits, data.totalHits)}
+            </span>
           </div>
         </div>
         <div className="rounded-lg border border-[var(--vesper-border)] bg-white px-4 py-3">
           <div className="text-[11px] text-[var(--vesper-text-dim)]">
-            {t.options.statsActiveDays}
+            {m.options.statsActiveDays}
           </div>
           <div className="mt-1 flex items-baseline gap-1">
-            <span className="text-2xl font-semibold tracking-tight">{data.activeDays}</span>
+            <span className="text-2xl font-semibold tracking-tight">
+              {formatNumber(data.activeDays)}
+            </span>
             <span className="text-xs text-[var(--vesper-text-dim)]">
-              / {data.rangeDays} {t.options.statsUnitDays}
+              / {formatNumber(data.rangeDays)}{' '}
+              {pluralMessage(m.options.statsUnitDays, data.rangeDays)}
             </span>
           </div>
         </div>
@@ -175,10 +185,10 @@ export default function StatsTab({ onGoSettings }: Props) {
       {/* 每日柱状图 */}
       <section className="rounded-lg border border-[var(--vesper-border)] bg-white p-4">
         <div className="mb-3 flex items-center justify-between">
-          <span className="text-sm font-medium">{t.options.statsDailyTrend}</span>
+          <span className="text-sm font-medium">{m.options.statsDailyTrend}</span>
           {data.totalRedactions === 0 && (
             <span className="text-[11px] text-[var(--vesper-text-dim)]">
-              {t.options.statsEmptySection}
+              {m.options.statsEmptySection}
             </span>
           )}
         </div>
@@ -186,7 +196,7 @@ export default function StatsTab({ onGoSettings }: Props) {
         <div
           className={`flex h-36 items-end ${rangeDays === 7 ? 'gap-3' : 'gap-1'}`}
           role="img"
-          aria-label={t.options.statsDailyTrend}
+          aria-label={m.options.statsDailyTrend}
         >
           {data.series.map((point) => {
             const pct =
@@ -196,12 +206,18 @@ export default function StatsTab({ onGoSettings }: Props) {
             return (
               <div
                 key={point.date}
-                title={t.options.statsBarTooltip(point.date, point.redactions, point.hits)}
+                title={text('options.statsBarTooltip', {
+                  date: formatShortDate(point.date),
+                  redactions: point.redactions,
+                  redactionsUnit: pluralMessage(m.options.statsUnitTimes, point.redactions),
+                  hits: point.hits,
+                  hitsUnit: pluralMessage(m.options.statsUnitHits, point.hits),
+                })}
                 className="group flex h-full flex-1 flex-col items-center justify-end"
               >
                 {rangeDays === 7 && point.redactions > 0 && (
                   <span className="mb-1 text-[10px] tabular-nums text-[var(--vesper-text-dim)]">
-                    {point.redactions}
+                    {formatNumber(point.redactions)}
                   </span>
                 )}
                 <div className="flex w-full flex-1 items-end">
@@ -224,15 +240,23 @@ export default function StatsTab({ onGoSettings }: Props) {
           <div className="mt-2 flex gap-3 text-center text-[10px] tabular-nums text-[var(--vesper-text-dim)]">
             {data.series.map((point) => (
               <span key={point.date} className="flex-1">
-                {point.label}
+                {formatShortDate(point.date)}
               </span>
             ))}
           </div>
         ) : (
           <div className="mt-2 flex justify-between text-[10px] tabular-nums text-[var(--vesper-text-dim)]">
-            <span>{data.series[0]?.label}</span>
-            <span>{data.series[Math.floor(data.series.length / 2)]?.label}</span>
-            <span>{data.series[data.series.length - 1]?.label}</span>
+            <span>{data.series[0] ? formatShortDate(data.series[0].date) : ''}</span>
+            <span>
+              {data.series[Math.floor(data.series.length / 2)]
+                ? formatShortDate(data.series[Math.floor(data.series.length / 2)]!.date)
+                : ''}
+            </span>
+            <span>
+              {data.series[data.series.length - 1]
+                ? formatShortDate(data.series[data.series.length - 1]!.date)
+                : ''}
+            </span>
           </div>
         )}
       </section>
@@ -240,10 +264,10 @@ export default function StatsTab({ onGoSettings }: Props) {
       {/* 规则排行 & 站点分布 */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <section className="rounded-lg border border-[var(--vesper-border)] bg-white p-4">
-          <div className="mb-3 text-sm font-medium">{t.options.statsTopRules}</div>
+          <div className="mb-3 text-sm font-medium">{m.options.statsTopRules}</div>
           {data.topRules.length === 0 ? (
             <div className="py-6 text-center text-xs text-[var(--vesper-text-dim)]">
-              {t.options.statsEmptySection}
+              {m.options.statsEmptySection}
             </div>
           ) : (
             <ul className="space-y-2.5">
@@ -252,7 +276,8 @@ export default function StatsTab({ onGoSettings }: Props) {
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="truncate font-medium">{formatRuleLabel(item.key)}</span>
                     <span className="shrink-0 tabular-nums text-[var(--vesper-text-dim)]">
-                      {item.count} {t.options.statsUnitHits}
+                      {formatNumber(item.count)}{' '}
+                      {pluralMessage(m.options.statsUnitHits, item.count)}
                     </span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
@@ -268,10 +293,10 @@ export default function StatsTab({ onGoSettings }: Props) {
         </section>
 
         <section className="rounded-lg border border-[var(--vesper-border)] bg-white p-4">
-          <div className="mb-3 text-sm font-medium">{t.options.statsTopSites}</div>
+          <div className="mb-3 text-sm font-medium">{m.options.statsTopSites}</div>
           {data.topSites.length === 0 ? (
             <div className="py-6 text-center text-xs text-[var(--vesper-text-dim)]">
-              {t.options.statsEmptySection}
+              {m.options.statsEmptySection}
             </div>
           ) : (
             <ul className="space-y-2.5">
@@ -283,13 +308,14 @@ export default function StatsTab({ onGoSettings }: Props) {
                       <span className="min-w-0 truncate">
                         <span className="font-medium">{display.primary}</span>
                         {display.secondary && (
-                          <span className="ml-1.5 font-mono text-[10px] text-[var(--vesper-text-dim)]">
+                          <span className="ms-1.5 font-mono text-[10px] text-[var(--vesper-text-dim)]">
                             {display.secondary}
                           </span>
                         )}
                       </span>
                       <span className="shrink-0 tabular-nums text-[var(--vesper-text-dim)]">
-                        {item.count} {t.options.statsUnitTimes}
+                        {formatNumber(item.count)}{' '}
+                        {pluralMessage(m.options.statsUnitTimes, item.count)}
                       </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
@@ -308,12 +334,12 @@ export default function StatsTab({ onGoSettings }: Props) {
 
       {!hasAnyData && (
         <div className="rounded-lg border border-dashed border-[var(--vesper-border)] bg-white px-4 py-3 text-xs text-[var(--vesper-text-dim)]">
-          {t.options.statsEmpty}
+          {m.options.statsEmpty}
         </div>
       )}
 
       <p className="px-1 text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-        {t.options.statsPrivacyNote}
+        {m.options.statsPrivacyNote}
       </p>
     </div>
   );

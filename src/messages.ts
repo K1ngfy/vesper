@@ -4,6 +4,7 @@
  */
 import type { DesensitizeResult, Scheme, SiteRule } from './core/types';
 import type { UpdateState } from './core/update';
+import type { LocaleCode } from './i18n/types';
 
 import {
   acceptedStableTokens,
@@ -72,6 +73,7 @@ export interface SiteStateResponse {
   site?: SiteRule;
   scheme?: Scheme;
   showPasteTextPreview?: boolean;
+  locale?: LocaleCode;
 }
 
 export type MessageResponse<M extends Message> = M['type'] extends keyof VaultResponses

@@ -1,5 +1,6 @@
 import { RedactionReview, REVIEW_PAGE_SIZE } from '../core/redaction-review';
-import { t } from '../i18n';
+import type { Rule } from '../core/types';
+import { getTranslator } from '../i18n';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -8,7 +9,7 @@ export const reviewStyles = `
   .review-tags { max-height: 4.5rem; overflow: auto; flex: none; margin-bottom: 8px; }
   .review-controls button { font: inherit; color: inherit; cursor: pointer; }
   .review-controls button:disabled { cursor: default; opacity: .45; }
-  .review-tag { display: inline-flex; align-items: center; gap: 6px; max-width: 16rem; padding: 2px 6px 2px 9px; border: 1px solid #86efac; border-radius: 9999px; background: #ecfdf5; color: #15803d; font-size: 12px; font-weight: 500; line-height: 1.4; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+  .review-tag { display: inline-flex; align-items: center; gap: 6px; max-width: 16rem; padding-block: 2px; padding-inline: 9px 6px; border: 1px solid #86efac; border-radius: 9999px; background: #ecfdf5; color: #15803d; font-size: 12px; font-weight: 500; line-height: 1.4; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
   .review-tag[aria-pressed="true"]:hover { background: #dcfce7; border-color: #4ade80; }
   .review-tag[aria-pressed="false"] { border-color: #d1d5db; background: #f3f4f6; color: #6b7280; }
   .review-tag[aria-pressed="false"]:hover { background: #e5e7eb; border-color: #9ca3af; color: #374151; }
@@ -21,11 +22,12 @@ export const reviewStyles = `
   .review-tag[aria-pressed="false"]:hover .review-tag-action { background: rgba(107, 114, 128, 0.14); color: #374151; }
   .review-pages button { padding: 2px 8px; border: 1px solid #9ca3af; border-radius: 10px; background: transparent; }
   .review-pages { flex: none; justify-content: center; padding: 6px 0 2px; }
-  .review-rows { scrollbar-gutter: stable; padding-right: 4px; }
-  .review-row { display: block; width: 100%; text-align: left; padding: 8px 14px 8px 4px; border: 0; border-bottom: 1px dashed #e5e5e5; background: transparent; }
+  .review-rows { scrollbar-gutter: stable; padding-inline-end: 4px; }
+  .review-row { display: block; width: 100%; text-align: start; padding-block: 8px; padding-inline: 4px 14px; border: 0; border-bottom: 1px dashed #e5e5e5; background: transparent; }
   .review-choice { display: grid; grid-template-columns: var(--review-rule-col, 5rem) minmax(0, 1fr) 20px; align-items: center; column-gap: 12px; }
-  .review-rule { min-width: 0; max-width: 100%; justify-self: start; text-align: left; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .review-diff { min-width: 0; justify-self: start; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .review-rule { min-width: 0; max-width: 100%; justify-self: start; text-align: start; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .review-diff { min-width: 0; justify-self: start; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .review-diff del, .review-diff mark, .review-diff > span { unicode-bidi: isolate; }
   .review-check { box-sizing: border-box; width: 18px; height: 18px; border-radius: 9999px; border: 1.5px solid #9ca3af; background: #ffffff; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; justify-self: end; transition: background-color .15s ease, border-color .15s ease; }
   .review-check svg { opacity: 0; transition: opacity .12s ease; }
   .review-choice[aria-checked="true"] .review-check { background: #16a34a; border-color: #16a34a; }
@@ -33,14 +35,16 @@ export const reviewStyles = `
   .review-choice:hover:not(:disabled)[aria-checked="false"] .review-check { border-color: #6b7280; }
   .review-choice:hover:not(:disabled)[aria-checked="true"] .review-check { background: #15803d; border-color: #15803d; }
   .review-row mark { background: #f3f4f6; color: #111; border-radius: 3px; padding: 0 3px; }
-  .review-count { margin-left: 6px; font-size: 11px; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .review-count { margin-inline-start: 6px; font-size: 11px; color: #6b7280; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .review-row del, .review-diff > span { color: #6b7280; }
   .review-row:hover:not(:disabled), .review-pages button:hover:not(:disabled) { background: #f3f4f6; }
   .review-row:focus-visible, .review-tag:focus-visible, .review-pages button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 `;
 
 export function toggleLabel(enabled: boolean, subject: string): string {
-  return `${enabled ? '撤销脱敏' : '恢复脱敏'} · ${subject}`;
+  return getTranslator().text(enabled ? 'content.toggleUndo' : 'content.toggleRestore', {
+    subject,
+  });
 }
 
 function visualWidthEm(label: string): number {
@@ -99,7 +103,9 @@ export function mountReviewControls(
   container: HTMLElement,
   review: RedactionReview,
   onChange: () => void,
+  rules?: readonly Rule[],
 ) {
+  const tr0 = getTranslator();
   const panel = document.createElement('div');
   panel.className = 'review-controls';
   const root = container.getRootNode();
@@ -119,15 +125,16 @@ export function mountReviewControls(
   rows.className = 'review-rows';
   rows.tabIndex = 0;
   rows.setAttribute('role', 'region');
-  rows.setAttribute('aria-label', t.content.previewList);
+  rows.setAttribute('aria-label', tr0.m.content.previewList);
   const pages = document.createElement('div');
   pages.className = 'review-pages';
-  pages.setAttribute('aria-label', '分页');
+  pages.setAttribute('aria-label', tr0.m.content.paginationLabel);
   panel.append(tags, rows, pages);
   container.append(panel);
 
   let page = 0;
   const allRuleNames = new Map(review.rules.map((rule) => [rule.id, rule.name]));
+  const rulesById = new Map((rules ?? []).map((rule) => [rule.id, rule]));
 
   function button(label: string, action: () => void) {
     const el = document.createElement('button');
@@ -140,8 +147,8 @@ export function mountReviewControls(
     return el;
   }
 
-  const prev = button('上一页', () => navigate(page - 1));
-  const next = button('下一页', () => navigate(page + 1));
+  const prev = button(tr0.m.content.prevPage, () => navigate(page - 1));
+  const next = button(tr0.m.content.nextPage, () => navigate(page + 1));
   prev.textContent = '‹';
   next.textContent = '›';
   const status = document.createElement('span');
@@ -157,24 +164,43 @@ export function mountReviewControls(
   }
 
   function refresh() {
+    const tr = getTranslator();
+    rows.setAttribute('aria-label', tr.m.content.previewList);
+    pages.setAttribute('aria-label', tr.m.content.paginationLabel);
+    prev.title = tr.m.content.prevPage;
+    prev.setAttribute('aria-label', tr.m.content.prevPage);
+    next.title = tr.m.content.nextPage;
+    next.setAttribute('aria-label', tr.m.content.nextPage);
+
     const activeElement = (panel.getRootNode() as Document | ShadowRoot).activeElement;
     const focusEntryId =
       activeElement instanceof HTMLElement ? activeElement.dataset.entry : undefined;
     const focusRuleId =
       activeElement instanceof HTMLElement ? activeElement.dataset.rule : undefined;
 
-    const maxRuleEm = review.visibleRules.reduce(
-      (max, { name }) => Math.max(max, visualWidthEm(name)),
+    const resolveRuleLabel = (id: string, fallback?: string): string => {
+      const def = rulesById.get(id);
+      if (def) return tr.ruleDisplayName(def);
+      return fallback?.trim() || allRuleNames.get(id) || tr.m.options.ruleUnnamed;
+    };
+
+    const resolvedVisibleRules = review.visibleRules.map((rule) => ({
+      ...rule,
+      displayName: resolveRuleLabel(rule.id, rule.name),
+    }));
+
+    const maxRuleEm = resolvedVisibleRules.reduce(
+      (max, { displayName }) => Math.max(max, visualWidthEm(displayName)),
       3.2,
     );
-    const ruleColEm = Math.min(8.5, Math.max(3.5, Math.ceil((maxRuleEm + 0.4) * 2) / 2));
+    const ruleColEm = Math.min(10, Math.max(3.5, Math.ceil((maxRuleEm + 0.4) * 2) / 2));
     rows.style.setProperty('--review-rule-col', `${ruleColEm}em`);
 
     let focusTag: HTMLButtonElement | undefined;
     tags.replaceChildren(
-      ...review.visibleRules.map(({ id, name, count }) => {
+      ...resolvedVisibleRules.map(({ id, displayName, count }) => {
         const enabled = !review.disabledRules.has(id);
-        const label = toggleLabel(enabled, name);
+        const label = toggleLabel(enabled, displayName);
         const el = button(label, () => {
           review.toggleRule(id);
           refresh();
@@ -184,10 +210,10 @@ export function mountReviewControls(
         el.dataset.rule = id;
         const nameEl = document.createElement('span');
         nameEl.className = 'review-tag-name';
-        nameEl.textContent = name;
+        nameEl.textContent = displayName;
         const countEl = document.createElement('span');
         countEl.className = 'review-tag-count';
-        countEl.textContent = String(count);
+        countEl.textContent = tr.formatNumber(count);
         el.append(nameEl, countEl, createTagActionIcon(enabled));
         el.setAttribute('aria-pressed', String(enabled));
         if (id === focusRuleId) focusTag = el;
@@ -195,7 +221,7 @@ export function mountReviewControls(
       }),
     );
 
-    const ruleNames = new Map(review.visibleRules.map((rule) => [rule.id, rule.name]));
+    const ruleNames = new Map(resolvedVisibleRules.map((rule) => [rule.id, rule.displayName]));
     const visibleEntries = review.visibleEntries;
     const groups: { key: string; ids: number[]; hit: (typeof visibleEntries)[number]['hit'] }[] =
       [];
@@ -221,11 +247,7 @@ export function mountReviewControls(
         const active = ids.map((id) => review.active.get(id)).find(Boolean);
         const ruleDisabled = review.disabledRules.has(hit.ruleId);
         const enabled = !ruleDisabled && ids.some((id) => !review.disabledEntries.has(id));
-        const ruleName =
-          hit.ruleName?.trim() ||
-          ruleNames.get(hit.ruleId) ||
-          allRuleNames.get(hit.ruleId) ||
-          t.options.ruleUnnamed;
+        const ruleName = ruleNames.get(hit.ruleId) || resolveRuleLabel(hit.ruleId, hit.ruleName);
         const row = button(toggleLabel(enabled, ruleName), () => {
           for (const id of ids) {
             const entryEnabled = !review.disabledEntries.has(id);
@@ -247,17 +269,21 @@ export function mountReviewControls(
         const diff = document.createElement('span');
         diff.className = 'review-diff';
         const original = document.createElement(active ? 'del' : 'span');
-        original.textContent = hit.original;
+        const origBdi = document.createElement('bdi');
+        origBdi.textContent = hit.original;
+        original.append(origBdi);
         diff.append(original);
         if (active) {
           const mark = document.createElement('mark');
-          mark.textContent = active.map((part) => part.replaced || '∅').join(' · ');
+          const markBdi = document.createElement('bdi');
+          markBdi.textContent = active.map((part) => part.replaced || '∅').join(' · ');
+          mark.append(markBdi);
           diff.append(' → ', mark);
         }
         if (ids.length > 1) {
           const count = document.createElement('span');
           count.className = 'review-count';
-          count.textContent = `×${ids.length}`;
+          count.textContent = `×${tr.formatNumber(ids.length)}`;
           diff.append(count);
         }
 
@@ -273,8 +299,17 @@ export function mountReviewControls(
     next.disabled = page + 1 === pageCount;
     status.textContent =
       groups.length === visibleEntries.length
-        ? `共 ${visibleEntries.length} 条 · ${page + 1} / ${pageCount}`
-        : `共 ${groups.length} 项（${visibleEntries.length} 处）· ${page + 1} / ${pageCount}`;
+        ? tr.text('content.pageSummarySingle', {
+            total: visibleEntries.length,
+            page: page + 1,
+            pageCount,
+          })
+        : tr.text('content.pageSummaryGrouped', {
+            groups: groups.length,
+            total: visibleEntries.length,
+            page: page + 1,
+            pageCount,
+          });
   }
 
   refresh();

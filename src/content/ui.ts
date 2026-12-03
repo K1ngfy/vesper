@@ -10,15 +10,16 @@
  *   拦下却无处回填 —— 表现为"网页里粘不进去"。故全部改用 createElement +
  *   textContent 构建。
  */
-import type { DesensitizeResult } from '../core/types';
+import type { DesensitizeResult, Rule } from '../core/types';
 import { createVesperLogoSvg } from '../brand';
-import { t } from '../i18n';
+import { getTranslator, subscribeLocale } from '../i18n';
 import { RedactionReview } from '../core/redaction-review';
 import { mountReviewControls } from '../ui/review-controls';
 
 const HOST_ID = 'vesper-shadow-host';
 let root: ShadowRoot | undefined;
 let activePreview: HTMLDialogElement | undefined;
+let unsubscribePreviewLocale: (() => void) | undefined;
 let dismissToast: (() => void) | undefined;
 
 function ensureHost(): ShadowRoot {
@@ -38,8 +39,8 @@ function ensureHost(): ShadowRoot {
 
 const BASE_STYLE = `
   :host { all: initial; }
-  * { box-sizing: border-box; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
-  /* 极简黑白：白底黑字、黑边、黑按钮白字 */
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  /* Minimal black & white: white panel, black text/border, black buttons */
   .panel {
     background: #ffffff; color: #111111;
     border: 1px solid #111111;
@@ -193,9 +194,12 @@ function makeButton(label: string, act: string, cls: string): HTMLButtonElement 
 export function showProcessing(): () => void {
   const shadow = ensureHost();
   dismissToast?.();
+  const { m, dir, locale } = getTranslator();
   const dialog = document.createElement('dialog');
   dialog.className = 'panel dialog processing';
-  dialog.setAttribute('aria-label', t.content.processing);
+  dialog.dir = dir;
+  dialog.lang = locale;
+  dialog.setAttribute('aria-label', m.content.processing);
   for (const type of ['cancel', 'paste', 'drop', 'wheel']) {
     dialog.addEventListener(type, (event) => event.preventDefault(), { passive: false });
   }
@@ -205,7 +209,7 @@ export function showProcessing(): () => void {
   spinner.setAttribute('aria-hidden', 'true');
   const status = document.createElement('div');
   status.setAttribute('role', 'status');
-  status.textContent = t.content.processing;
+  status.textContent = m.content.processing;
   dialog.append(spinner, status);
   shadow.appendChild(dialog);
   const close = () => {
@@ -227,6 +231,8 @@ export interface PreviewActions {
   onCancel: () => void;
   /** 是否显示可折叠的「脱敏结果 / 原文」对照预览框（由设置控制，默认关） */
   showTextPreview?: boolean;
+  /** Current scheme rules so built-in names update dynamically across languages */
+  rules?: readonly Rule[];
 }
 
 const PREVIEW_CHAR_LIMIT = 4096;
@@ -262,9 +268,12 @@ function appendHighlightedText(
     container.appendChild(document.createTextNode(text.slice(cursor, limit)));
   }
   if (text.length > PREVIEW_CHAR_LIMIT) {
+    const tr = getTranslator();
     const note = document.createElement('div');
     note.className = 'pv-truncated';
-    note.textContent = t.content.previewTruncated(Math.round(PREVIEW_CHAR_LIMIT / 1024));
+    note.textContent = tr.text('content.previewTruncated', {
+      kb: Math.round(PREVIEW_CHAR_LIMIT / 1024),
+    });
     container.appendChild(note);
   }
 }
@@ -279,24 +288,31 @@ export function showPreview(
   closePreview();
   dismissToast?.();
 
+  const initialTr = getTranslator();
+  const rulesById = new Map((actions.rules ?? []).map((r) => [r.id, r]));
+
   const dialog = document.createElement('dialog');
   dialog.className = 'panel dialog preview';
-  dialog.setAttribute('aria-label', t.content.previewTitle);
+  dialog.dir = initialTr.dir;
+  dialog.lang = initialTr.locale;
+  dialog.setAttribute('aria-label', initialTr.m.content.previewTitle);
 
   const review = new RedactionReview(original, res);
   const title = document.createElement('div');
   title.className = 'title';
   title.appendChild(createVesperLogoSvg(18));
-  title.appendChild(document.createTextNode(t.content.previewTitle));
+  const titleText = document.createTextNode(initialTr.m.content.previewTitle);
+  title.appendChild(titleText);
   const hint = document.createElement('span');
   hint.className = 'hint';
   hint.setAttribute('aria-live', 'polite');
   let renderTextPreview: (() => void) | undefined;
   const updateHint = () => {
+    const tr = getTranslator();
     hint.textContent =
       review.result === res
-        ? t.content.previewHint(review.active.size)
-        : `已脱敏 ${review.active.size} 处`;
+        ? tr.pluralMessage(tr.m.content.previewHint, review.active.size)
+        : tr.pluralMessage(tr.m.content.previewRedactedCount, review.active.size);
     renderTextPreview?.();
   };
   updateHint();
@@ -304,9 +320,11 @@ export function showPreview(
 
   const rows = document.createElement('div');
   rows.className = 'rows';
+  rows.dir = initialTr.dir;
   // Keep originals and edit controls outside the page-accessible shadow tree.
   const details = rows.attachShadow({ mode: 'closed' });
   const controls = document.createElement('div');
+  controls.dir = initialTr.dir;
   controls.style.cssText = 'min-height:0;display:flex;flex-direction:column;font-size:13px;';
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(`
@@ -319,15 +337,19 @@ export function showPreview(
     .pv-tabs { display: inline-flex; align-items: center; gap: 4px; }
     .pv-tab { border: 1px solid #d4d4d4; border-radius: 4px; background: #ffffff; color: #525252; padding: 2px 7px; font-size: 11px; cursor: pointer; }
     .pv-tab[aria-pressed="true"] { border-color: #111111; background: #111111; color: #ffffff; }
-    .pv-body { border-top: 1px solid #e5e5e5; background: #ffffff; padding: 8px 10px; max-height: 180px; overflow: auto; overscroll-behavior: contain; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: #111111; }
+    .pv-body { border-top: 1px solid #e5e5e5; background: #ffffff; padding: 8px 10px; max-height: 180px; overflow: auto; overscroll-behavior: contain; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; unicode-bidi: plaintext; text-align: start; color: #111111; }
     .pv-body.compact { max-height: 68px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); cursor: pointer; }
-    .pv-mark-redacted { background: #dbeafe; color: #1e3a8a; border-radius: 3px; padding: 0 2px; }
-    .pv-mark-original { background: #fee2e2; color: #991b1b; border-radius: 3px; padding: 0 2px; }
-    .pv-truncated { margin-top: 6px; font-size: 11px; color: #6b7280; font-family: -apple-system, "PingFang SC", sans-serif; }
+    .pv-mark-redacted { background: #dbeafe; color: #1e3a8a; border-radius: 3px; padding: 0 2px; unicode-bidi: isolate; }
+    .pv-mark-original { background: #fee2e2; color: #991b1b; border-radius: 3px; padding: 0 2px; unicode-bidi: isolate; }
+    .pv-truncated { margin-top: 6px; font-size: 11px; color: #6b7280; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
   `);
   details.adoptedStyleSheets = [sheet];
   details.append(controls);
-  mountReviewControls(controls, review, updateHint);
+  const refreshReview = mountReviewControls(controls, review, updateHint, actions.rules);
+
+  let redactedTab: HTMLButtonElement | undefined;
+  let originalTab: HTMLButtonElement | undefined;
+  let box: HTMLDivElement | undefined;
 
   if (actions.showTextPreview) {
     const lineCount = original.split('\n').length;
@@ -335,8 +357,9 @@ export function showPreview(
     let expanded = !isLong;
     let mode: 'redacted' | 'original' = 'redacted';
 
-    const box = document.createElement('div');
+    box = document.createElement('div');
     box.className = 'pv-box';
+    box.dir = initialTr.dir;
 
     const head = document.createElement('div');
     head.className = 'pv-head';
@@ -348,33 +371,41 @@ export function showPreview(
     const tabs = document.createElement('div');
     tabs.className = 'pv-tabs';
 
-    const redactedTab = document.createElement('button');
+    redactedTab = document.createElement('button');
     redactedTab.type = 'button';
     redactedTab.className = 'pv-tab';
-    redactedTab.textContent = t.content.previewTabRedacted;
+    redactedTab.textContent = initialTr.m.content.previewTabRedacted;
 
-    const originalTab = document.createElement('button');
+    originalTab = document.createElement('button');
     originalTab.type = 'button';
     originalTab.className = 'pv-tab';
-    originalTab.textContent = t.content.previewTabOriginal;
+    originalTab.textContent = initialTr.m.content.previewTabOriginal;
 
     tabs.append(redactedTab, originalTab);
     head.append(toggleBtn, tabs);
 
     const body = document.createElement('div');
     body.className = 'pv-body';
+    body.dir = 'auto';
 
     box.append(head, body);
     details.append(box);
 
     renderTextPreview = () => {
+      const tr = getTranslator();
+      const charSummary = tr.pluralMessage(tr.m.content.previewCharsSummary, original.length);
       toggleBtn.textContent = isLong
-        ? `${expanded ? '▾' : '▸'} ${t.content.previewTextLabel}（${t.content.previewCharsSummary(original.length)} · ${expanded ? t.content.previewCollapse : t.content.previewExpand}）`
-        : `${t.content.previewTextLabel}（${t.content.previewCharsSummary(original.length)}）`;
+        ? `${expanded ? '▾' : '▸'} ${tr.m.content.previewTextLabel} (${charSummary} · ${expanded ? tr.m.content.previewCollapse : tr.m.content.previewExpand})`
+        : `${tr.m.content.previewTextLabel} (${charSummary})`;
       toggleBtn.style.cursor = isLong ? 'pointer' : 'default';
       body.className = isLong && !expanded ? 'pv-body compact' : 'pv-body';
-      redactedTab.setAttribute('aria-pressed', String(mode === 'redacted'));
-      originalTab.setAttribute('aria-pressed', String(mode === 'original'));
+      redactedTab?.setAttribute('aria-pressed', String(mode === 'redacted'));
+      originalTab?.setAttribute('aria-pressed', String(mode === 'original'));
+
+      const resolveHitRuleName = (ruleId: string, fallback: string) => {
+        const def = rulesById.get(ruleId);
+        return def ? tr.ruleDisplayName(def) : fallback;
+      };
 
       const currentRes = review.result;
       if (mode === 'redacted') {
@@ -382,7 +413,7 @@ export function showPreview(
           .map((h) => ({
             start: h.index,
             end: h.index + h.replaced.length,
-            title: `${h.ruleName}：${h.original}`,
+            title: `${resolveHitRuleName(h.ruleId, h.ruleName)}: ${h.original}`,
           }))
           .sort((a, b) => a.start - b.start);
         appendHighlightedText(body, currentRes.output, spans, 'pv-mark-redacted');
@@ -391,7 +422,7 @@ export function showPreview(
           .map((h) => ({
             start: h.sourceIndex,
             end: h.sourceIndex + h.original.length,
-            title: `${h.ruleName} → ${h.replaced}`,
+            title: `${resolveHitRuleName(h.ruleId, h.ruleName)} → ${h.replaced}`,
           }))
           .sort((a, b) => a.start - b.start);
         appendHighlightedText(body, original, spans, 'pv-mark-original');
@@ -426,9 +457,9 @@ export function showPreview(
 
   const actionBar = document.createElement('div');
   actionBar.className = 'actions';
-  const cancelBtn = makeButton(t.content.btnCancel, 'cancel', 'btn ghost');
-  const originalBtn = makeButton(t.content.btnPasteOriginal, 'original', 'btn danger');
-  const confirmBtn = makeButton(t.content.btnDesensitizedPaste, 'confirm', 'btn');
+  const cancelBtn = makeButton(initialTr.m.content.btnCancel, 'cancel', 'btn ghost');
+  const originalBtn = makeButton(initialTr.m.content.btnPasteOriginal, 'original', 'btn danger');
+  const confirmBtn = makeButton(initialTr.m.content.btnDesensitizedPaste, 'confirm', 'btn');
   actionBar.append(cancelBtn, originalBtn, confirmBtn);
   footer.appendChild(actionBar);
 
@@ -439,7 +470,7 @@ export function showPreview(
   });
   originalBtn.addEventListener('click', (event) => {
     if (!event.isTrusted) return;
-    if (window.confirm(t.content.pasteOriginalConfirm)) {
+    if (window.confirm(getTranslator().m.content.pasteOriginalConfirm)) {
       closePreview();
       actions.onPasteOriginal();
     }
@@ -453,6 +484,25 @@ export function showPreview(
     event.preventDefault();
     cancel();
   });
+
+  unsubscribePreviewLocale = subscribeLocale(() => {
+    const tr = getTranslator();
+    dialog.dir = tr.dir;
+    dialog.lang = tr.locale;
+    dialog.setAttribute('aria-label', tr.m.content.previewTitle);
+    titleText.textContent = tr.m.content.previewTitle;
+    rows.dir = tr.dir;
+    controls.dir = tr.dir;
+    if (box) box.dir = tr.dir;
+    if (redactedTab) redactedTab.textContent = tr.m.content.previewTabRedacted;
+    if (originalTab) originalTab.textContent = tr.m.content.previewTabOriginal;
+    cancelBtn.textContent = tr.m.content.btnCancel;
+    originalBtn.textContent = tr.m.content.btnPasteOriginal;
+    confirmBtn.textContent = tr.m.content.btnDesensitizedPaste;
+    updateHint();
+    refreshReview();
+  });
+
   shadow.appendChild(dialog);
   activePreview = dialog;
   try {
@@ -468,6 +518,8 @@ export function showPreview(
 }
 
 export function closePreview(): void {
+  unsubscribePreviewLocale?.();
+  unsubscribePreviewLocale = undefined;
   activePreview?.close();
   activePreview?.remove();
   activePreview = undefined;
@@ -504,17 +556,18 @@ function createCloseIconSvg(): SVGSVGElement {
 }
 
 function getToastKickerText(variant: ToastVariant, persistent?: boolean): string {
-  if (persistent) return t.content.toastKickerLoading;
+  const { m } = getTranslator();
+  if (persistent) return m.content.toastKickerLoading;
   switch (variant) {
     case 'warning':
-      return t.content.toastKickerWarn;
+      return m.content.toastKickerWarn;
     case 'error':
-      return t.content.toastKickerError;
+      return m.content.toastKickerError;
     case 'info':
-      return t.content.toastKickerInfo;
+      return m.content.toastKickerInfo;
     case 'success':
     default:
-      return t.content.toastKickerSuccess;
+      return m.content.toastKickerSuccess;
   }
 }
 
@@ -523,11 +576,14 @@ export function showToast(message: string, actions: ToastActions = {}): () => vo
   const shadow = ensureHost();
   dismissToast?.();
 
+  const { m, dir, locale } = getTranslator();
   const variant: ToastVariant = actions.variant ?? 'success';
   const duration = actions.durationMs ?? DEFAULT_TOAST_DURATION_MS;
 
   const toast = document.createElement('div');
   toast.setAttribute('data-vesper-ui', '1');
+  toast.dir = dir;
+  toast.lang = locale;
   toast.dataset.variant = variant;
   toast.className = 'toast';
   toast.style.setProperty('--toast-duration', `${duration}ms`);
@@ -560,7 +616,7 @@ export function showToast(message: string, actions: ToastActions = {}): () => vo
     controls.className = 'toast-controls';
 
     if (actions.onUndo) {
-      const undo = makeButton(t.content.undo, 'undo', 'toast-undo');
+      const undo = makeButton(m.content.undo, 'undo', 'toast-undo');
       undo.addEventListener('click', (event) => {
         if (!event.isTrusted) return;
         try {
@@ -577,7 +633,7 @@ export function showToast(message: string, actions: ToastActions = {}): () => vo
       closeBtn.type = 'button';
       closeBtn.className = 'toast-close';
       closeBtn.dataset.act = 'dismiss';
-      closeBtn.setAttribute('aria-label', t.content.toastClose);
+      closeBtn.setAttribute('aria-label', m.content.toastClose);
       closeBtn.appendChild(createCloseIconSvg());
       closeBtn.addEventListener('click', () => dismiss());
       controls.appendChild(closeBtn);

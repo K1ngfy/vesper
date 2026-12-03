@@ -11,7 +11,6 @@ import {
   genId,
   normalizeHost,
   SITE_CATEGORY_ORDER,
-  SITE_DISPLAY_NAMES,
 } from '../../core/presets';
 import type { Scheme, SiteCategory, SiteMode, SiteRule, SiteScope } from '../../core/types';
 import { sendMessage } from '../../messages';
@@ -26,11 +25,11 @@ import {
   sitePermissionOrigins,
   isValidHostPattern,
 } from '../../storage';
-import { t } from '../../i18n';
+import { useI18n } from '../../i18n';
 import Toggle from '../Toggle';
 
 /** 表格列宽：选择 / 名称 / 域名 / 状态 / 方案 / 拦截模式 / 操作 */
-const COLS = 'grid-cols-[24px_minmax(90px,1fr)_minmax(130px,1.2fr)_80px_150px_130px_64px]';
+const COLS = 'grid-cols-[24px_minmax(100px,1fr)_minmax(130px,1.2fr)_80px_150px_150px_64px]';
 
 const BATCH_PLACEHOLDER = '__placeholder__';
 const BATCH_FOLLOW_ACTIVE = '__follow__';
@@ -103,6 +102,7 @@ function ActiveBadge({ title }: { title: string }) {
 }
 
 export default function SitesTab() {
+  const { m, text, pluralMessage, siteDisplayName, schemeDisplayName } = useI18n();
   const [sites, setSites] = useState<SiteRule[]>([]);
   const [schemes, setSchemes] = useState<Scheme[]>([]);
   const [scope, setScope] = useState<SiteScope>('list');
@@ -252,11 +252,11 @@ export default function SitesTab() {
   async function enableGlobal() {
     const granted = await chrome.permissions.request({ origins: ['*://*/*'] }).catch(() => false);
     if (!granted) {
-      showNoticeMessage(t.options.globalPermissionDenied, 'error');
+      showNoticeMessage(m.options.globalPermissionDenied, 'error');
       return;
     }
     setGlobalGranted(true);
-    showNoticeMessage(t.options.refreshHint, 'info');
+    showNoticeMessage(m.options.refreshHint, 'info');
     await persistScope('global');
   }
 
@@ -290,10 +290,10 @@ export default function SitesTab() {
       const origins = sitePermissionOrigins(site.host);
       const granted = await chrome.permissions.request({ origins }).catch(() => false);
       if (!granted) {
-        showNoticeMessage(t.options.permissionDenied, 'error');
+        showNoticeMessage(m.options.permissionDenied, 'error');
         return;
       }
-      showNoticeMessage(t.options.refreshHint, 'info');
+      showNoticeMessage(m.options.refreshHint, 'info');
     } else {
       const removable = getRemovableOrigins(
         [site],
@@ -342,15 +342,15 @@ export default function SitesTab() {
   function submitAdd() {
     const host = draft.host.trim().toLowerCase().replace(/\.$/, '');
     if (!host) {
-      setAddError(t.options.addSiteEmpty);
+      setAddError(m.options.addSiteEmpty);
       return;
     }
     if (!isValidHostPattern(host)) {
-      setAddError(t.options.invalidDomain);
+      setAddError(m.options.invalidDomain);
       return;
     }
     if (sitesRef.current.some((s) => normalizeHost(s.host) === normalizeHost(host))) {
-      setAddError(t.options.duplicateDomain);
+      setAddError(m.options.duplicateDomain);
       return;
     }
     const site: SiteRule = {
@@ -365,15 +365,17 @@ export default function SitesTab() {
     void persistSites([...sitesRef.current, site], true);
     setAddError('');
     setShowAdd(false);
-    showNoticeMessage(t.options.addSiteSuccess, 'info');
+    showNoticeMessage(m.options.addSiteSuccess, 'info');
   }
 
   function copyAiPrompt(host: string) {
-    const prompt = t.options.selectorAiPrompt.replace('{host}', host || '（目标站点域名）');
+    const prompt = text('options.selectorAiPrompt', {
+      host: host || m.options.selectorHostFallback,
+    });
     void navigator.clipboard
       .writeText(prompt)
-      .then(() => showNoticeMessage(t.options.aiPromptCopied, 'info'))
-      .catch(() => showNoticeMessage('复制失败', 'error'));
+      .then(() => showNoticeMessage(m.options.aiPromptCopied, 'info'))
+      .catch(() => showNoticeMessage(m.common.copyFailed, 'error'));
   }
 
   // ---------- 批量选择与操作 ----------
@@ -401,14 +403,14 @@ export default function SitesTab() {
     const origins = Array.from(new Set(targets.flatMap((s) => sitePermissionOrigins(s.host))));
     const granted = await chrome.permissions.request({ origins }).catch(() => false);
     if (!granted) {
-      showNoticeMessage(t.options.permissionDenied, 'error');
+      showNoticeMessage(m.options.permissionDenied, 'error');
       return;
     }
     await persistSites(
       sitesRef.current.map((s) => (selected.has(s.id) ? { ...s, enabled: true } : s)),
       true,
     );
-    showNoticeMessage(t.options.refreshHint, 'info');
+    showNoticeMessage(m.options.refreshHint, 'info');
     clearSelection();
   }
 
@@ -466,9 +468,10 @@ export default function SitesTab() {
             value={site.name ?? ''}
             onChange={(e) => updateSiteFieldDebounced(site.id, { name: e.target.value })}
             onBlur={flushSiteFieldSave}
-            placeholder={
-              SITE_DISPLAY_NAMES[normalizeHost(site.host)] ?? t.options.siteNamePlaceholder
-            }
+            placeholder={(() => {
+              const display = siteDisplayName(site.host);
+              return display && display !== site.host ? display : m.options.siteNamePlaceholder;
+            })()}
           />
           <span
             className="min-w-0 truncate font-mono text-xs text-[var(--vesper-text-dim)]"
@@ -479,17 +482,17 @@ export default function SitesTab() {
           <Toggle
             checked={site.enabled && grantedSites.has(site.id)}
             onChange={() => void toggleSite(site)}
-            title={site.enabled && grantedSites.has(site.id) ? t.common.disable : t.common.enable}
+            title={site.enabled && grantedSites.has(site.id) ? m.common.disable : m.common.enable}
           />
           <select
             className="w-full rounded border border-[var(--vesper-border)] bg-white px-1.5 py-1 text-xs"
             value={schemes.some((s) => s.id === site.schemeId) ? site.schemeId : ''}
             onChange={(e) => updateSiteMeta(site.id, { schemeId: e.target.value })}
           >
-            <option value="">{t.options.followActive}</option>
+            <option value="">{m.options.followActive}</option>
             {schemes.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {schemeDisplayName(s)}
               </option>
             ))}
           </select>
@@ -498,15 +501,15 @@ export default function SitesTab() {
             value={site.mode}
             onChange={(e) => updateSiteMeta(site.id, { mode: e.target.value as SiteMode })}
           >
-            <option value="preview">{t.options.modePreview}</option>
-            <option value="auto">{t.options.modeAuto}</option>
-            <option value="warn-only">{t.options.modeWarnOnly}</option>
+            <option value="preview">{m.options.modePreview}</option>
+            <option value="auto">{m.options.modeAuto}</option>
+            <option value="warn-only">{m.options.modeWarnOnly}</option>
           </select>
           <div className="flex items-center justify-end gap-1">
             <button
               type="button"
               className={`rounded p-1 hover:bg-neutral-200 ${isOpen ? 'text-black' : 'text-neutral-500'}`}
-              title={t.common.edit}
+              title={m.common.edit}
               onClick={() => setExpanded({ ...expanded, [site.id]: !isOpen })}
             >
               {EditIcon}
@@ -514,7 +517,7 @@ export default function SitesTab() {
             <button
               type="button"
               className="rounded p-1 text-neutral-500 hover:bg-neutral-200 hover:text-black"
-              title={t.common.delete}
+              title={m.common.delete}
               onClick={() => void deleteSite(site)}
             >
               {TrashIcon}
@@ -527,10 +530,10 @@ export default function SitesTab() {
           >
             <div />
             <div className="col-span-2 space-y-1">
-              <p className="text-[var(--vesper-text-dim)]">{t.options.selectorHelp}</p>
+              <p className="text-[var(--vesper-text-dim)]">{m.options.selectorHelp}</p>
               <input
                 className="w-full rounded border border-[var(--vesper-border)] bg-white px-1.5 py-1 font-mono"
-                placeholder="CSS 选择器，如 div#chat-input textarea"
+                placeholder={m.options.selectorPlaceholder}
                 value={site.selector ?? ''}
                 onChange={(e) =>
                   updateSiteFieldDebounced(site.id, { selector: e.target.value || undefined })
@@ -544,7 +547,7 @@ export default function SitesTab() {
               className="w-full rounded border border-[var(--vesper-border)] bg-white px-1.5 py-1 text-[var(--vesper-text-dim)] hover:border-black"
               onClick={() => copyAiPrompt(site.host)}
             >
-              {t.options.copyAiPrompt}
+              {m.options.copyAiPrompt}
             </button>
             <div />
             <div />
@@ -558,11 +561,11 @@ export default function SitesTab() {
     <div className="space-y-5">
       {/* 情景模式切换：选中项标题高亮 + 生效图标 */}
       <section>
-        <h3 className="mb-2 text-sm font-semibold">{t.options.scopeTitle}</h3>
+        <h3 className="mb-2 text-sm font-semibold">{m.options.scopeTitle}</h3>
         <div className="grid gap-2 sm:grid-cols-2">
           <button
             type="button"
-            className={`rounded-lg border p-3 text-left text-sm ${
+            className={`rounded-lg border p-3 text-start text-sm ${
               scope === 'global'
                 ? 'border-black bg-neutral-50'
                 : 'border-[var(--vesper-border)] bg-white hover:border-neutral-400'
@@ -579,29 +582,29 @@ export default function SitesTab() {
                     : 'font-medium text-[var(--vesper-text-dim)]'
                 }
               >
-                {t.options.scopeGlobal}
+                {m.options.scopeGlobal}
               </span>
               {scope === 'global' && globalGranted && (
-                <span className="ml-auto">
-                  <ActiveBadge title={t.options.scopeActive} />
+                <span className="ms-auto">
+                  <ActiveBadge title={m.options.scopeActive} />
                 </span>
               )}
             </div>
             <div className="mt-1 text-xs text-[var(--vesper-text-dim)]">
-              {t.options.scopeGlobalDesc}
+              {m.options.scopeGlobalDesc}
             </div>
             {permissionsChecked && !globalGranted && (
               <span
                 data-testid="global-need-grant"
                 className="mt-1.5 block text-xs font-medium text-red-600"
               >
-                {t.options.scopeGlobalNeedGrant}
+                {m.options.scopeGlobalNeedGrant}
               </span>
             )}
           </button>
           <button
             type="button"
-            className={`rounded-lg border p-3 text-left text-sm ${
+            className={`rounded-lg border p-3 text-start text-sm ${
               scope === 'list'
                 ? 'border-black bg-neutral-50'
                 : 'border-[var(--vesper-border)] bg-white hover:border-neutral-400'
@@ -616,16 +619,16 @@ export default function SitesTab() {
                     : 'font-medium text-[var(--vesper-text-dim)]'
                 }
               >
-                {t.options.scopeList}
+                {m.options.scopeList}
               </span>
               {scope === 'list' && (
-                <span className="ml-auto">
-                  <ActiveBadge title={t.options.scopeActive} />
+                <span className="ms-auto">
+                  <ActiveBadge title={m.options.scopeActive} />
                 </span>
               )}
             </div>
             <div className="mt-1 text-xs text-[var(--vesper-text-dim)]">
-              {t.options.scopeListDesc}
+              {m.options.scopeListDesc}
             </div>
           </button>
         </div>
@@ -650,38 +653,38 @@ export default function SitesTab() {
               data-testid="global-ungranted-alert"
               className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50/80 px-3 py-2 text-xs text-red-600"
             >
-              <span className="font-medium">{t.options.scopeGlobalUngrantedAlert}</span>
+              <span className="font-medium">{m.options.scopeGlobalUngrantedAlert}</span>
               <button
                 type="button"
                 onClick={() => void enableGlobal()}
                 className="rounded bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700"
               >
-                {t.options.grantNow}
+                {m.options.grantNow}
               </button>
             </div>
           )}
           {/* 拦截模式 */}
           <div>
-            <h4 className="mb-1 text-sm font-medium">{t.options.globalModeTitle}</h4>
-            <p className="mb-2 text-xs text-[var(--vesper-text-dim)]">{t.options.globalModeHint}</p>
+            <h4 className="mb-1 text-sm font-medium">{m.options.globalModeTitle}</h4>
+            <p className="mb-2 text-xs text-[var(--vesper-text-dim)]">{m.options.globalModeHint}</p>
             <select
               className="w-full max-w-xs rounded-md border border-[var(--vesper-border)] bg-white px-3 py-2 text-sm"
               value={globalMode}
               onChange={(e) => void persistGlobalMode(e.target.value as SiteMode)}
             >
-              <option value="preview">{t.options.modePreview}</option>
-              <option value="auto">{t.options.modeAuto}</option>
-              <option value="warn-only">{t.options.modeWarnOnly}</option>
+              <option value="preview">{m.options.modePreview}</option>
+              <option value="auto">{m.options.modeAuto}</option>
+              <option value="warn-only">{m.options.modeWarnOnly}</option>
             </select>
           </div>
           {/* 例外主机 */}
           <div>
-            <h4 className="mb-1 text-sm font-medium">{t.options.excludeListTitle}</h4>
+            <h4 className="mb-1 text-sm font-medium">{m.options.excludeListTitle}</h4>
             <p className="mb-1 text-xs text-[var(--vesper-text-dim)]">
-              {t.options.excludeListHint}
+              {m.options.excludeListHint}
             </p>
             <p className="mb-2 text-[11px] text-[var(--vesper-text-dim)]">
-              {t.options.excludeListTip}
+              {m.options.excludeListTip}
             </p>
             <textarea
               data-testid="exclude-hosts-textarea"
@@ -698,7 +701,7 @@ export default function SitesTab() {
                 }
               }}
               spellCheck={false}
-              placeholder={t.options.excludeEmpty}
+              placeholder={m.options.excludeEmpty}
             />
             <div className="mt-2.5 flex items-center gap-3">
               <button
@@ -712,11 +715,11 @@ export default function SitesTab() {
                     : 'cursor-not-allowed bg-neutral-200 text-neutral-500'
                 }`}
               >
-                {t.common.save}
+                {m.common.save}
               </button>
               {excludeJustSaved && !excludeDirty && (
                 <span className="text-xs text-[var(--vesper-text-dim)]">
-                  {t.options.excludeSaved}
+                  {m.options.excludeSaved}
                 </span>
               )}
             </div>
@@ -743,7 +746,7 @@ export default function SitesTab() {
                     }
                   }}
                 >
-                  {f === 'all' ? t.options.filterAll : t.options.categoryNames[f]}
+                  {f === 'all' ? m.options.filterAll : m.options.categoryNames[f]}
                 </button>
               ))}
             </div>
@@ -752,30 +755,32 @@ export default function SitesTab() {
               className="shrink-0 rounded-md bg-black px-4 py-1.5 text-sm font-medium text-white hover:brightness-150"
               onClick={openAdd}
             >
-              {t.options.addSite}
+              {m.options.addSite}
             </button>
           </div>
 
           {/* 批量操作栏：有勾选时出现 */}
           {selected.size > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--vesper-border)] bg-neutral-50 px-3 py-2 text-xs">
-              <span className="font-medium">{t.options.selectedCount(selected.size)}</span>
+              <span className="font-medium">
+                {pluralMessage(m.options.selectedCount, selected.size)}
+              </span>
               <button
                 type="button"
                 className="rounded border border-[var(--vesper-border)] bg-white px-2 py-1 hover:border-black"
                 onClick={() => void batchEnable()}
               >
-                {t.common.enable}
+                {m.common.enable}
               </button>
               <button
                 type="button"
                 className="rounded border border-[var(--vesper-border)] bg-white px-2 py-1 hover:border-black"
                 onClick={() => void batchDisable()}
               >
-                {t.options.batchDisable}
+                {m.options.batchDisable}
               </button>
               <select
-                aria-label={t.options.batchMode}
+                aria-label={m.options.batchMode}
                 className="rounded border border-[var(--vesper-border)] bg-white px-2 py-1"
                 value={BATCH_PLACEHOLDER}
                 onChange={(e) => {
@@ -784,13 +789,13 @@ export default function SitesTab() {
                   }
                 }}
               >
-                <option value={BATCH_PLACEHOLDER}>{t.options.batchMode}</option>
-                <option value="preview">{t.options.modePreview}</option>
-                <option value="auto">{t.options.modeAuto}</option>
-                <option value="warn-only">{t.options.modeWarnOnly}</option>
+                <option value={BATCH_PLACEHOLDER}>{m.options.batchMode}</option>
+                <option value="preview">{m.options.modePreview}</option>
+                <option value="auto">{m.options.modeAuto}</option>
+                <option value="warn-only">{m.options.modeWarnOnly}</option>
               </select>
               <select
-                aria-label={t.options.batchBindScheme}
+                aria-label={m.options.batchBindScheme}
                 className="rounded border border-[var(--vesper-border)] bg-white px-2 py-1"
                 value={BATCH_PLACEHOLDER}
                 onChange={(e) => {
@@ -799,20 +804,20 @@ export default function SitesTab() {
                   batchSetScheme(val === BATCH_FOLLOW_ACTIVE ? '' : val);
                 }}
               >
-                <option value={BATCH_PLACEHOLDER}>{t.options.batchBindScheme}</option>
-                <option value={BATCH_FOLLOW_ACTIVE}>{t.options.followActive}</option>
+                <option value={BATCH_PLACEHOLDER}>{m.options.batchBindScheme}</option>
+                <option value={BATCH_FOLLOW_ACTIVE}>{m.options.followActive}</option>
                 {schemes.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {schemeDisplayName(s)}
                   </option>
                 ))}
               </select>
               <button
                 type="button"
-                className="ml-auto text-[var(--vesper-text-dim)] hover:text-black"
+                className="ms-auto text-[var(--vesper-text-dim)] hover:text-black"
                 onClick={clearSelection}
               >
-                {t.options.clearSelection}
+                {m.options.clearSelection}
               </button>
             </div>
           )}
@@ -827,16 +832,16 @@ export default function SitesTab() {
                 checked={allSelected}
                 onChange={toggleSelectAll}
               />
-              <span>名称</span>
-              <span>域名</span>
-              <span>状态</span>
-              <span>{t.options.bindScheme}</span>
-              <span>拦截模式</span>
-              <span className="text-right">操作</span>
+              <span>{m.options.siteColName}</span>
+              <span>{m.options.siteColHost}</span>
+              <span>{m.options.siteColStatus}</span>
+              <span>{m.options.bindScheme}</span>
+              <span>{m.options.siteColMode}</span>
+              <span className="text-end">{m.options.siteColActions}</span>
             </div>
             {filteredSites.length === 0 ? (
               <div className="px-3 py-6 text-center text-xs text-[var(--vesper-text-dim)]">
-                {t.options.noRulesMatchFilter}
+                {m.options.noRulesMatchFilter}
               </div>
             ) : (
               filteredSites.map((site) => renderSite(site))
@@ -854,15 +859,15 @@ export default function SitesTab() {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={t.options.addSiteTitle}
+            aria-label={m.options.addSiteTitle}
             className="w-full max-w-md rounded-xl border border-[var(--vesper-border)] bg-white p-5 shadow-xl"
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-sm font-semibold">{t.options.addSiteTitle}</h3>
+              <h3 className="text-sm font-semibold">{m.options.addSiteTitle}</h3>
               <button
                 type="button"
-                aria-label={t.options.closeModal}
-                title={t.options.closeModal}
+                aria-label={m.options.closeModal}
+                title={m.options.closeModal}
                 className="rounded p-1 text-neutral-500 hover:bg-neutral-100 hover:text-black"
                 onClick={() => setShowAdd(false)}
               >
@@ -884,18 +889,18 @@ export default function SitesTab() {
             <div className="space-y-3 text-sm">
               <label className="block">
                 <span className="mb-1 block text-xs text-[var(--vesper-text-dim)]">
-                  {t.options.fieldName}
+                  {m.options.fieldName}
                 </span>
                 <input
                   className="w-full rounded-md border border-[var(--vesper-border)] px-3 py-2 outline-none focus:border-black"
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                  placeholder={t.options.siteNamePlaceholder}
+                  placeholder={m.options.siteNamePlaceholder}
                 />
               </label>
               <label className="block">
                 <span className="mb-1 block text-xs text-[var(--vesper-text-dim)]">
-                  {t.options.fieldHost}
+                  {m.options.fieldHost}
                 </span>
                 <input
                   className="w-full rounded-md border border-[var(--vesper-border)] px-3 py-2 font-mono outline-none focus:border-black"
@@ -908,13 +913,13 @@ export default function SitesTab() {
                   autoFocus
                 />
                 <span className="mt-1 block text-[11px] text-[var(--vesper-text-dim)]">
-                  {t.options.hostWildcardHint}
+                  {m.options.hostWildcardHint}
                 </span>
               </label>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
                   <span className="mb-1 block text-xs text-[var(--vesper-text-dim)]">
-                    {t.options.fieldCategory}
+                    {m.options.fieldCategory}
                   </span>
                   <select
                     className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2 py-2"
@@ -925,37 +930,39 @@ export default function SitesTab() {
                   >
                     {SITE_CATEGORY_ORDER.map((c) => (
                       <option key={c} value={c}>
-                        {t.options.categoryNames[c]}
+                        {m.options.categoryNames[c]}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs text-[var(--vesper-text-dim)]">拦截模式</span>
+                  <span className="mb-1 block text-xs text-[var(--vesper-text-dim)]">
+                    {m.options.siteColMode}
+                  </span>
                   <select
                     className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2 py-2"
                     value={draft.mode}
                     onChange={(e) => setDraft({ ...draft, mode: e.target.value as SiteMode })}
                   >
-                    <option value="preview">{t.options.modePreview}</option>
-                    <option value="auto">{t.options.modeAuto}</option>
-                    <option value="warn-only">{t.options.modeWarnOnly}</option>
+                    <option value="preview">{m.options.modePreview}</option>
+                    <option value="auto">{m.options.modeAuto}</option>
+                    <option value="warn-only">{m.options.modeWarnOnly}</option>
                   </select>
                 </label>
               </div>
               <label className="block">
                 <span className="mb-1 block text-xs text-[var(--vesper-text-dim)]">
-                  {t.options.bindScheme}
+                  {m.options.bindScheme}
                 </span>
                 <select
                   className="w-full rounded-md border border-[var(--vesper-border)] bg-white px-2 py-2"
                   value={draft.schemeId}
                   onChange={(e) => setDraft({ ...draft, schemeId: e.target.value })}
                 >
-                  <option value="">{t.options.followActive}</option>
+                  <option value="">{m.options.followActive}</option>
                   {schemes.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name}
+                      {schemeDisplayName(s)}
                     </option>
                   ))}
                 </select>
@@ -968,14 +975,14 @@ export default function SitesTab() {
                 className="rounded-md border border-[var(--vesper-border)] px-4 py-2 text-sm hover:border-black"
                 onClick={() => setShowAdd(false)}
               >
-                {t.common.cancel}
+                {m.common.cancel}
               </button>
               <button
                 type="button"
                 className="rounded-md bg-black px-4 py-2 text-sm font-medium text-white hover:brightness-150"
                 onClick={submitAdd}
               >
-                {t.common.add}
+                {m.common.add}
               </button>
             </div>
           </div>

@@ -1,6 +1,17 @@
 {
   "name": "vesper",
-  "description": "Vesper — 本地优先的 AI 粘贴脱敏浏览器扩展，零服务器、零上传、零追踪。",
+  "description": "Vesper — Local-first browser extension that redacts sensitive data before pasting into AI platforms. Zero servers, zero uploads, zero tracking.",
+  "keywords": [
+    "chrome-extension",
+    "browser-extension",
+    "privacy",
+    "pii-redaction",
+    "secret-detection",
+    "ai-privacy",
+    "local-first",
+    "wxt",
+    "i18n"
+  ],
   "version": "0.3.7",
   "type": "module",
   "license": "MIT",
@@ -21,6 +32,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test --config e2e/playwright.config.ts",
+    "i18n:check": "vitest run tests/i18n.test.ts",
     "postinstall": "wxt prepare"
   },
   "dependencies": {

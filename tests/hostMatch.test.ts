@@ -9,6 +9,7 @@ import {
   hostMatches,
   isValidHostPattern,
   validateImport,
+  validateImportCode,
 } from '../src/storage';
 import { createDefaultScheme } from '../src/core/presets';
 import type { SiteRule } from '../src/core/types';
@@ -144,11 +145,14 @@ describe('validateImport', () => {
   it('拒绝空方案数组与非法站点分类', () => {
     const emptySchemes = baseBundle();
     emptySchemes.schemes = [];
-    expect(validateImport(emptySchemes)).toBe('缺少方案列表');
+    expect(validateImportCode(emptySchemes)).toBe('missingSchemes');
+    expect(validateImport(emptySchemes)).toBe('Missing schemes list');
+    expect(validateImport(emptySchemes, 'zh-CN')).toBe('缺少方案列表');
 
     const badCategory = baseBundle();
     (badCategory.sites[0] as unknown as { category: string }).category = 'unknown';
-    expect(validateImport(badCategory)).toBe('站点结构不合法');
+    expect(validateImportCode(badCategory)).toBe('invalidSite');
+    expect(validateImport(badCategory)).toBe('Invalid site structure');
   });
 
   it('兼容 v2 旧版备份的 matchPattern 站点格式', () => {

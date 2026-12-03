@@ -28,3 +28,10 @@ Recent commits follow `type(scope): summary`, such as `fix(content): ...`, `feat
 ## Security & Configuration
 
 Vesper processes all user text and rules locally. Preserve this privacy model: do not transmit user text or rules over the network, and do not add analytics, telemetry, cookie access, or `chrome.storage.sync` (extension updates are handled natively via Chrome Web Store without third-party API calls). Keep host access optional and request site permissions only through the existing site configuration flow.
+
+## Internationalization (i18n)
+
+- **Default, Base, and Fallback Language**: English (`en`) is always the default UI language, the canonical resource schema (`src/i18n/locales/en.ts`), and the final fallback. Never auto-switch based on browser or OS locale (`navigator.language`, `chrome.i18n.getUILanguage()`).
+- **No Hardcoded User-Visible Copy**: All new or modified user-visible strings across UI, menus, tooltips, notifications, validation errors, and built-in detector metadata must go through `src/i18n/` (`useI18n()` in React components or `getTranslator()` in non-React contexts). Never translate user custom rule names, rule patterns/replacements, custom site names, original text, or redacted results.
+- **English Metadata & External Listings**: Package and release metadata (`wxt.config.ts` / `manifest.json`, `package.json`, entry HTML titles, `README.md`, `PRIVACY.md`, and store listings) are standardized in English and do not vary with in-app language settings.
+- **Sync All Supported Locales**: Whenever user-visible copy is added or updated, update all locale files in `src/i18n/locales/` together and verify with `npm run i18n:check` (see `docs/i18n.md`).

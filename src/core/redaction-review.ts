@@ -1,5 +1,5 @@
 import type { DesensitizeResult, Hit } from './types';
-import { zhCN } from '../i18n/zh-CN';
+import { getTranslator } from '../i18n/store';
 
 export const REVIEW_PAGE_SIZE = 50;
 
@@ -27,16 +27,17 @@ export function reviewEntryKey(hit: Pick<Hit, 'ruleId' | 'sourceIndex' | 'origin
 const end = (hit: Hit) => hit.sourceIndex + hit.original.length;
 
 function buildRules(entries: readonly ReviewEntry[]): ReviewRule[] {
+  const unnamed = getTranslator().m.options.ruleUnnamed;
   const groups = new Map<string, ReviewRule>();
   for (const { hit } of entries) {
     const displayName = hit.ruleName?.trim();
     const existing = groups.get(hit.ruleId);
     const rule = existing ?? {
       id: hit.ruleId,
-      name: displayName || zhCN.options.ruleUnnamed,
+      name: displayName || unnamed,
       count: 0,
     };
-    if (displayName && rule.name === zhCN.options.ruleUnnamed) rule.name = displayName;
+    if (displayName && rule.name === unnamed) rule.name = displayName;
     rule.count++;
     groups.set(hit.ruleId, rule);
   }

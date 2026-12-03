@@ -41,7 +41,7 @@ function makeSiteState(mode: 'auto' | 'preview' | 'warn-only') {
           id: 'r2',
           type: 'builtin',
           enabled: true,
-          name: '邮箱',
+          name: 'Email Address',
           pattern: 'email',
           replacement: '[EMAIL_n]',
           mode: 'numbered',
@@ -203,14 +203,14 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     await pasteInto(page, '#ta', '星辰科技的项目 zhangsan@acme.com 结束');
     await expect(page.locator('#ta')).toHaveValue('公司A的项目 [EMAIL_1] 结束');
     // Toast（Shadow DOM，Playwright 可穿透 open shadow root）
-    await expect(page.getByText(/Vesper 已脱敏 2 处/)).toBeVisible();
+    await expect(page.getByText(/Vesper redacted 2 items/)).toBeVisible();
   });
 
   test('preview 模式：contenteditable 弹预览，确认后回填', async ({ page }) => {
     await setup(page, 'preview');
     await pasteInto(page, '#ce', '联系星辰科技HR zhangsan@acme.com');
     // 预览弹窗出现（命中 2 处）
-    await expect(page.getByText(/检测到 2 处敏感信息/)).toBeVisible();
+    await expect(page.getByText(/Detected 2 sensitive items/)).toBeVisible();
     await page.locator('[data-act="confirm"]').click();
     await expect(page.locator('#ce')).toHaveText('联系公司AHR [EMAIL_1]');
   });
@@ -218,7 +218,7 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
   test('preview 模式：取消则不回填任何内容', async ({ page }) => {
     await setup(page, 'preview');
     await pasteInto(page, '#ce', '星辰科技机密');
-    await expect(page.getByText(/检测到 1 处敏感信息/)).toBeVisible();
+    await expect(page.getByText(/Detected 1 sensitive item/)).toBeVisible();
     await page.locator('[data-act="cancel"]').click();
     await expect(page.locator('#ce')).toHaveText('');
   });
@@ -228,8 +228,8 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     await setup(page, 'preview');
     const original = Array.from({ length: 60 }, (_, i) => `u${i + 1}@x.com`).join(' ');
     await pasteInto(page, '#ta', original);
-    const dialog = page.getByRole('dialog', { name: '粘贴预览' });
-    const footerItems = ['取消', '粘贴原文', '脱敏粘贴'].map((name) =>
+    const dialog = page.getByRole('dialog', { name: 'Paste Preview' });
+    const footerItems = ['Cancel', 'Paste Original', 'Paste Redacted'].map((name) =>
       dialog.getByRole('button', { name }),
     );
     for (const item of footerItems) await expect(item).toBeInViewport({ ratio: 1 });
@@ -246,9 +246,9 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     await page.keyboard.press('Enter');
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
-    await expect(dialog.getByText('已脱敏 59 处')).toBeVisible();
+    await expect(dialog.getByText('59 items redacted')).toBeVisible();
     await page.keyboard.press('Enter');
-    await expect(dialog.getByText(/检测到 60 处/)).toBeVisible();
+    await expect(dialog.getByText(/Detected 60 sensitive items/)).toBeVisible();
     await page.keyboard.press('Enter');
     await footerItems[2]!.click();
     const expected =
@@ -316,11 +316,11 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
   test('重读相同站点配置时既有预览仍可确认', async ({ page }) => {
     await setup(page, 'preview');
     await pasteInto(page, '#ta', '星辰科技');
-    const dialog = page.getByRole('dialog', { name: '粘贴预览' });
+    const dialog = page.getByRole('dialog', { name: 'Paste Preview' });
     await expect(dialog).toBeVisible();
     await setSiteState(page, makeSiteState('preview'));
     await waitForSiteReads(page, 2);
-    await dialog.getByRole('button', { name: '脱敏粘贴' }).click();
+    await dialog.getByRole('button', { name: 'Paste Redacted' }).click();
     await expect(page.locator('#ta')).toHaveValue('公司A');
   });
 
@@ -328,7 +328,7 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     await setup(page, 'warn-only');
     await pasteInto(page, '#ta', '星辰科技 zhangsan@acme.com');
     await expect(page.locator('#ta')).toHaveValue('星辰科技 zhangsan@acme.com');
-    await expect(page.getByText(/发现 2 处敏感信息，已按"仅提醒"放行原文/)).toBeVisible();
+    await expect(page.getByText(/Vesper detected 2 sensitive items/)).toBeVisible();
   });
 
   test('Toast 通知位于右上角，持续显示 10 秒，且支持手动关闭', async ({ page }) => {
@@ -377,7 +377,7 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     });
     await pasteInto(page, '#ce', '联系星辰科技\n第二行');
     await expect(editor).toHaveText('联系公司A\n第二行');
-    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible();
+    await expect(page.getByText(/Vesper redacted 1 item/)).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('联系星辰科技\n第二行');
   });
 
@@ -404,7 +404,7 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     });
 
     await pasteInto(page, '#ce', '星辰科技\n联系 zhangsan@acme.com');
-    await expect(page.getByText(/检测到 2 处敏感信息/)).toBeVisible();
+    await expect(page.getByText(/Detected 2 sensitive items/)).toBeVisible();
     await page.locator('[data-act="confirm"]').click();
 
     await expect(editor).toHaveText('公司A\n联系 [EMAIL_1]');
@@ -440,18 +440,18 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     await setSiteState(page, overlapping);
 
     await pasteInto(page, '#ta', 'testcloud test testcloud test testcloud');
-    const dialog = page.getByRole('dialog', { name: '粘贴预览' });
-    await expect(dialog.getByText(/检测到 5 处敏感信息/)).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: 'Paste Preview' });
+    await expect(dialog.getByText(/Detected 5 sensitive items/)).toBeVisible();
 
     // 闭源 Shadow Tree 内合并同值重复项后仅 2 个规则标签 + .review-rows 容器(tabIndex=0) + 2 个分组行（无未脱敏的幽灵 Test2 行）：
     // 从「取消」倒退 5 次 Shift+Tab 恰好落到第一个标签 Test1 上。
-    await dialog.getByRole('button', { name: '取消', exact: true }).focus();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
 
     // 取消 Test1 后，被覆盖的 3 处 Test2 自动接替脱敏，总脱敏数仍为 5 处。
-    await expect(dialog.getByText('已脱敏 5 处')).toBeVisible();
-    await dialog.getByRole('button', { name: '脱敏粘贴' }).click();
+    await expect(dialog.getByText('5 items redacted')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Paste Redacted' }).click();
     await expect(page.locator('#ta')).toHaveValue('[T2]cloud [T2] [T2]cloud [T2] [T2]cloud');
   });
 });
@@ -485,7 +485,7 @@ test.describe('富文本分批回填', () => {
     await pasteInto(page, '#ce', original);
     await expect(editor).toHaveText('开头替换结尾');
     await page.locator('[data-act="confirm"]').click();
-    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Vesper redacted 1 item/)).toBeVisible({ timeout: 15000 });
     await expect(editor).toHaveAttribute('data-yielded', 'true');
     expect(await editor.innerText()).toBe('开头' + redacted + '结尾');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(original);
@@ -504,7 +504,7 @@ test.describe('富文本分批回填', () => {
       );
     });
     await pasteInto(page, '#ce', original);
-    await expect(page.getByText(/粘贴中断，已复制尚未插入的部分/)).toBeVisible();
+    await expect(page.getByText(/Paste interrupted; remaining uninserted/)).toBeVisible();
     const inserted = await editor.innerText();
     expect(inserted.length).toBeGreaterThan(0);
     expect(inserted.length).toBeLessThan(redacted.length);
@@ -540,7 +540,7 @@ test.describe('富文本分批回填', () => {
       });
     });
     await pasteInto(page, '#ce', original);
-    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Vesper redacted 1 item/)).toBeVisible({ timeout: 15000 });
     await expect(editor).toHaveAttribute('data-rebuilt', 'true');
     expect(await editor.innerText()).toBe(redacted);
   });
@@ -559,7 +559,7 @@ test.describe('富文本分批回填', () => {
       });
     });
     await pasteInto(page, '#ce', '星辰科技\n\n  <标签>\t内容  \n');
-    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible();
+    await expect(page.getByText(/Vesper redacted 1 item/)).toBeVisible();
     expect(await editor.textContent()).toBe('公司A\n\n  <标签>\t内容  \n');
   });
 
@@ -582,7 +582,7 @@ test.describe('富文本分批回填', () => {
       });
     });
     await pasteInto(page, '#ce', longText);
-    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/Vesper redacted 1 item/)).toBeVisible({ timeout: 5000 });
     await expect(editor).toHaveAttribute('data-paste-count', '1');
     expect(await editor.textContent()).toBe(expected);
   });
@@ -605,7 +605,7 @@ test.describe('富文本分批回填', () => {
       });
     });
     await pasteInto(page, '#ce', longText);
-    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/Vesper redacted 1 item/)).toBeVisible({ timeout: 5000 });
     await expect(editor).toHaveAttribute('data-paste-count', '1');
     expect(await editor.textContent()).toBe(expected);
   });
@@ -625,7 +625,7 @@ test.describe('富文本分批回填', () => {
     const expected = huge.replace('星辰科技', '公司A');
 
     await pasteInto(page, '#ce', huge);
-    await expect(page.getByText(/文本较长，已复制脱敏结果/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/Long text redacted and copied/)).toBeVisible({ timeout: 5000 });
     // 首贴未强塞 DOM，避免 Quill 1 O(N²) 假死
     await expect(editor).toHaveText('');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
@@ -659,7 +659,7 @@ test.describe('富文本分批回填', () => {
     const expected = huge.replace('星辰科技', '公司A');
 
     await pasteInto(page, '#ce', huge);
-    await expect(page.getByText(/文本较长，已复制脱敏结果/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/Long text redacted and copied/)).toBeVisible({ timeout: 5000 });
     await expect(editor).toHaveText('');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
   });
@@ -672,14 +672,14 @@ test.describe('扩展 Worker 不可用', () => {
     await setup(page, 'auto');
     await page.locator('#ta').fill('原有草稿');
     await pasteInto(page, '#ta', large);
-    await expect(page.getByText(/已阻止粘贴/)).toBeVisible();
+    await expect(page.getByText(/paste blocked/)).toBeVisible();
     await expect(page.locator('#ta')).toHaveValue('原有草稿');
   });
 
   test('预览确认：Worker 失败时不回填未脱敏内容', async ({ page }) => {
     await setup(page, 'preview');
     await pasteInto(page, '#ce', large);
-    await expect(page.getByText(/已阻止粘贴/)).toBeVisible();
+    await expect(page.getByText(/paste blocked/)).toBeVisible();
     await expect(page.locator('#ce')).toHaveText('');
   });
 });
@@ -687,7 +687,7 @@ test.describe('扩展 Worker 不可用', () => {
 test.describe('大文本脱敏动画', () => {
   const large = '星辰科技' + '样本文本'.repeat(4000);
   const busy = (page: import('@playwright/test').Page) =>
-    page.getByRole('dialog', { name: '正在脱敏，请稍候…' });
+    page.getByRole('dialog', { name: 'Redacting, please wait…' });
 
   async function finishRedaction(page: import('@playwright/test').Page, succeeded: boolean) {
     await page.evaluate((ok) => {
@@ -704,10 +704,10 @@ test.describe('大文本脱敏动画', () => {
     await pasteInto(page, '#ta', large);
     await page.clock.runFor(150);
     await expect(busy(page)).toBeVisible();
-    await expect(page.getByRole('dialog', { name: '粘贴预览' })).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Paste Preview' })).toHaveCount(0);
     await page.clock.runFor(300);
     await expect(busy(page)).toHaveCount(0);
-    await expect(page.getByRole('dialog', { name: '粘贴预览' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Paste Preview' })).toBeVisible();
   });
 
   test('处理时屏蔽点击、输入和 Escape，完成后显示预览', async ({ page }) => {
@@ -726,7 +726,7 @@ test.describe('大文本脱敏动画', () => {
     await expect(field).toHaveValue('原有草稿');
     await finishRedaction(page, true);
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole('dialog', { name: '粘贴预览' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Paste Preview' })).toBeVisible();
   });
 
   test('处理失败时关闭动画，恢复页面输入', async ({ page }) => {
@@ -735,7 +735,7 @@ test.describe('大文本脱敏动画', () => {
     await expect(busy(page)).toBeVisible();
     await finishRedaction(page, false);
     await expect(busy(page)).toHaveCount(0);
-    await expect(page.getByText(/已阻止粘贴/)).toBeVisible();
+    await expect(page.getByText(/paste blocked/)).toBeVisible();
     const field = page.locator('#ta');
     await expect(field).toHaveValue('');
     await field.fill('可以继续输入');
@@ -755,7 +755,7 @@ test.describe('大文本脱敏动画', () => {
     const next = makeSiteState('auto');
     next.scheme.rules[0]!.replacement = '公司B';
     await setSiteState(page, next);
-    await expect(page.getByText(/本次粘贴已取消/)).toBeVisible();
+    await expect(page.getByText(/this paste was canceled/)).toBeVisible();
     await expect(busy(page)).toHaveCount(0);
     await finishRedaction(page, true);
 
@@ -770,7 +770,7 @@ test.describe('大文本脱敏动画', () => {
     await expect(busy(page)).toBeVisible();
     await page.clock.fastForward(12_000);
     await expect(busy(page)).toHaveCount(0);
-    await expect(page.getByText(/已阻止粘贴/)).toBeVisible();
+    await expect(page.getByText(/paste blocked/)).toBeVisible();
     await finishRedaction(page, true);
     await expect(page.locator('#ta')).toHaveValue('');
   });
@@ -791,15 +791,15 @@ test.describe('稳定令牌粘贴', () => {
   test('取消预览和撤销规则均不会提交候选令牌', async ({ page }) => {
     await setup(page, 'preview', false, true);
     await pasteInto(page, '#ta', '星辰科技');
-    await page.getByRole('button', { name: '取消', exact: true }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     expect(await commits(page)).toEqual([]);
     await expect(page.locator('#ta')).toHaveValue('');
 
     await pasteInto(page, '#ta', '星辰科技');
-    await page.getByRole('button', { name: '取消', exact: true }).focus();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).focus();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Space');
-    await page.getByRole('button', { name: '脱敏粘贴' }).click();
+    await page.getByRole('button', { name: 'Paste Redacted' }).click();
     await expect(page.locator('#ta')).toHaveValue('星辰科技');
     expect(await commits(page)).toEqual([]);
   });
@@ -807,9 +807,9 @@ test.describe('稳定令牌粘贴', () => {
   test('配置变更取消正在处理的稳定令牌作业', async ({ page }) => {
     await setup(page, 'auto', 'deferred', true);
     await pasteInto(page, '#ta', '星辰科技' + 'x'.repeat(16_000));
-    await expect(page.getByRole('dialog', { name: '正在脱敏，请稍候…' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Redacting, please wait…' })).toBeVisible();
     await setSiteState(page, makeSiteState('auto'));
-    await expect(page.getByText(/本次粘贴已取消/)).toBeVisible();
+    await expect(page.getByText(/this paste was canceled/)).toBeVisible();
     await page.evaluate(() =>
       (
         window as unknown as {
@@ -837,7 +837,7 @@ test.describe('稳定令牌粘贴', () => {
     const prefix = 'x'.repeat(16_374);
     const suffix = '\n' + 'some more text\n'.repeat(500);
     await pasteInto(page, '#ce', prefix + '星辰科技' + suffix);
-    await expect(page.getByText(/粘贴中断，已复制尚未插入的部分/)).toBeVisible();
+    await expect(page.getByText(/Paste interrupted; remaining uninserted/)).toBeVisible();
     const recorded = await commits(page);
     expect(recorded).toHaveLength(1);
     expect(await editor.innerText()).toBe(prefix);

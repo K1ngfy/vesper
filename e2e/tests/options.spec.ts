@@ -39,7 +39,7 @@ async function openOptions(extCtx: BrowserContext, extensionId: string) {
   await page.goto(`chrome-extension://${extensionId}/options.html`);
   // 等 SchemesTab 异步加载完成（默认方案名出现在输入框里）
   await expect(page.locator('input', { hasText: '' }).first()).toBeVisible();
-  await expect(page.getByText('默认方案')).toBeVisible();
+  await expect(page.getByText('Default Scheme')).toBeVisible();
   return page;
 }
 
@@ -48,48 +48,48 @@ test('添加规则走弹窗：空名称/空内容报错、填写后确认入列'
   const initialCount = await page.locator('[draggable="true"]').count();
 
   // 点击 + 关键词 → 弹窗出现
-  await page.getByText('+ 关键词').click();
+  await page.getByText('+ Keyword').click();
   const modal = page.getByTestId('add-rule-modal');
   await expect(modal).toBeVisible();
   const confirm = page.getByTestId('confirm-add-rule');
 
   // 1) 未填规则名称直接点新增：报名称必填且弹窗不关闭
   await confirm.click();
-  await expect(modal.getByText('请先填写规则名称').first()).toBeVisible();
-  await expect(modal.getByLabel(/规则名称/)).toHaveAttribute('aria-invalid', 'true');
+  await expect(modal.getByText('Please enter a rule name').first()).toBeVisible();
+  await expect(modal.getByLabel(/Rule Name/)).toHaveAttribute('aria-invalid', 'true');
   await expect(modal).toBeVisible();
 
   // 2) 填写规则名称但未填匹配内容：报匹配内容必填且弹窗不关闭
-  await modal.getByLabel(/规则名称/).fill('公司名称');
+  await modal.getByLabel(/Rule Name/).fill('公司名称');
   await confirm.click();
-  await expect(modal.getByText('请先填写匹配内容（关键词或正则）')).toBeVisible();
+  await expect(modal.getByText('Please enter a pattern (keyword or regex)')).toBeVisible();
   await expect(modal).toBeVisible();
 
   // 3) 填写关键字与替换文本后确认：弹窗关闭，规则卡片 +1（在弹窗内定位，避免命中背后卡片）
-  await modal.getByPlaceholder('精确关键词原文').fill('星辰科技');
-  await modal.getByPlaceholder(/替换文本/).fill('公司A');
+  await modal.getByPlaceholder('Exact keyword text').fill('星辰科技');
+  await modal.getByPlaceholder(/Replacement/).fill('公司A');
   await confirm.click();
   await expect(modal).toHaveCount(0); // 弹窗关闭
   await expect(page.locator('[draggable="true"]')).toHaveCount(initialCount + 1);
   // 用"全部"筛选芯片的计数自增来断言新规则已落库（比定位输入值更稳健）
-  await expect(page.getByText(/^全部 · \d+$/)).toHaveText(new RegExp(`全部 · ${initialCount + 1}`));
+  await expect(page.getByText(/^All · \d+$/)).toHaveText(new RegExp(`All · ${initialCount + 1}`));
 });
 
 test('快速筛选：按类型过滤且计数正确', async ({ extCtx, extensionId }) => {
   const page = await openOptions(extCtx, extensionId);
 
   // 默认方案含内置规则；关键词筛选应为空态
-  await page.getByText(/^关键词 · \d+$/).click();
-  await expect(page.getByText('当前筛选下没有规则')).toBeVisible();
+  await page.getByText(/^Keyword · \d+$/).click();
+  await expect(page.getByText('No rules match the current filter')).toBeVisible();
 
   // 内置筛选：卡片数与芯片计数一致
-  const chip = page.getByText(/^内置 · (\d+)$/);
+  const chip = page.getByText(/^Built-in · (\d+)$/);
   const count = (await chip.textContent())!.match(/(\d+)$/)![1];
   await chip.click();
   await expect(page.locator('[draggable="true"]')).toHaveCount(Number(count));
 
   // 全部：恢复
-  await page.getByText(/^全部 · \d+$/).click();
+  await page.getByText(/^All · \d+$/).click();
   await expect(page.locator('[draggable="true"]')).toHaveCount(Number(count));
 });
 
@@ -98,35 +98,35 @@ test('添加和编辑高置信检测器，Worker 试跑生成对应类型的稳�
   extensionId,
 }) => {
   const page = await openOptions(extCtx, extensionId);
-  const name = '银行卡号（Luhn 校验）';
+  const name = 'Bank Card Number (Luhn)';
   const ruleName = '试跑银行卡号';
   const rows = page.locator('[draggable="true"]');
   await expect(rows.filter({ hasText: name }).getByRole('switch')).toHaveAttribute(
     'aria-checked',
     'false',
   );
-  await page.getByText('+ 内置检测器').click();
+  await page.getByText('+ Built-in Detector').click();
   const modal = page.getByTestId('add-rule-modal');
-  const detector = modal.getByLabel('内置检测器');
+  const detector = modal.getByLabel('Built-in Detector');
   for (const option of [
     'Google API Key',
     'Slack Token',
     'GitLab Token',
     name,
-    '中国身份证号（严格校验）',
+    'China Resident ID (Strict)',
   ]) {
     await expect(detector.getByRole('option', { name: option, exact: true })).toHaveCount(1);
   }
   await detector.selectOption('bank_card_luhn');
-  await modal.getByLabel(/规则名称/).fill(ruleName);
-  await modal.getByLabel('替换方式').selectOption('stable');
+  await modal.getByLabel(/Rule Name/).fill(ruleName);
+  await modal.getByLabel('Replacement Mode').selectOption('stable');
 
   const output = modal.getByTestId('rule-test-output');
   const positive = '4111111111111111';
   const negative = '4111111111111112';
   const bankMarker = /\{\{VSP_BANK_CARD_[a-f0-9]{32}\}\}/;
   await modal.getByTestId('rule-test-input').fill(positive + '\n' + negative + '\n' + positive);
-  await expect(modal.getByText('命中 2 处')).toBeVisible();
+  await expect(modal.getByText('2 matches')).toBeVisible();
   await expect(output).toContainText(negative);
   const marks = output.locator('mark');
   await expect(marks.first()).toHaveText(bankMarker);
@@ -134,48 +134,50 @@ test('添加和编辑高置信检测器，Worker 试跑生成对应类型的稳�
   await modal.getByTestId('confirm-add-rule').click();
   await expect(modal).toHaveCount(0);
 
-  await rows.filter({ hasText: ruleName }).getByRole('button', { name: '编辑' }).click();
+  await rows.filter({ hasText: ruleName }).getByRole('button', { name: 'Edit' }).click();
   await expect(detector).toHaveValue('bank_card_luhn');
-  await expect(modal.getByLabel('替换方式')).toHaveValue('stable');
+  await expect(modal.getByLabel('Replacement Mode')).toHaveValue('stable');
   await detector.selectOption('id_card_cn_strict');
   await modal.getByTestId('rule-test-input').fill('证件：11010120000229019x');
-  await expect(modal.getByText('命中 1 处')).toBeVisible();
+  await expect(modal.getByText('1 match')).toBeVisible();
   await expect(output).toContainText(/\{\{VSP_ID_CARD_[a-f0-9]{32}\}\}/);
   await modal.getByTestId('confirm-add-rule').click();
-  await expect(rows.filter({ hasText: ruleName })).toContainText('中国身份证号（严格校验）');
+  await expect(rows.filter({ hasText: ruleName })).toContainText('China Resident ID (Strict)');
 });
 
 test('站点拦截：弹窗添加站点入列 + 空域名校验', async ({ extCtx, extensionId }) => {
   const page = await openOptions(extCtx, extensionId);
-  await page.getByText('站点拦截').click();
+  await page.getByText('Site Interception').click();
 
   // 打开「添加站点」弹窗（域名输入框是弹窗唯一标识）
-  await page.getByRole('button', { name: '添加站点' }).click();
+  await page.getByRole('button', { name: 'Add Site' }).click();
   const hostInput = page.getByPlaceholder('*.example.com');
   await expect(hostInput).toBeVisible();
 
   // 空域名点添加：提示且弹窗不关闭
-  await page.getByRole('button', { name: '新增', exact: true }).click();
-  await expect(page.getByText('请先输入域名，如 chatgpt.com')).toBeVisible();
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.getByText('Please enter a domain, e.g. chatgpt.com')).toBeVisible();
   await expect(hostInput).toBeVisible();
 
   // 填合法域名后添加：弹窗关闭、提示成功、列表出现该站点行
   await hostInput.fill('example.com');
-  await page.getByRole('button', { name: '新增', exact: true }).click();
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(hostInput).toHaveCount(0);
-  await expect(page.getByText('已添加站点，请点击其开关启用并授予域名权限')).toBeVisible();
+  await expect(
+    page.getByText('Site added. Toggle it on to grant domain permission.'),
+  ).toBeVisible();
   await expect(page.locator('span.font-mono', { hasText: 'example.com' }).first()).toBeVisible();
 
   // 重复添加同一域名：弹窗内明确提示重复，且点击遮罩不误关
-  await page.getByRole('button', { name: '添加站点' }).click();
+  await page.getByRole('button', { name: 'Add Site' }).click();
   const siteModal = page.getByTestId('add-site-modal');
   await expect(siteModal).toBeVisible();
   await siteModal.getByPlaceholder('*.example.com').fill('example.com');
-  await siteModal.getByRole('button', { name: '新增', exact: true }).click();
-  await expect(siteModal.getByText('该域名已在列表中，请勿重复添加')).toBeVisible();
+  await siteModal.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(siteModal.getByText('This domain is already in the list')).toBeVisible();
   await siteModal.click({ position: { x: 8, y: 8 } });
   await expect(siteModal).toBeVisible();
-  await siteModal.getByRole('button', { name: '关闭' }).click();
+  await siteModal.getByRole('button', { name: 'Close' }).click();
   await expect(siteModal).toHaveCount(0);
 });
 
@@ -193,13 +195,13 @@ test('规则逐条展示、弹窗点击外部不误关、支持编辑已有规�
   expect(secondBox.y).toBeGreaterThan(firstBox.y + firstBox.height - 2);
 
   // 2) 新建规则弹窗中框选/点击遮罩边缘不误关闭，已填内容不丢失
-  await page.getByText('+ 关键词').click();
+  await page.getByText('+ Keyword').click();
   const modal = page.getByTestId('add-rule-modal');
   await expect(modal).toBeVisible();
-  await modal.getByLabel(/规则名称/).fill('代号初版');
-  const patternInput = modal.getByPlaceholder('精确关键词原文');
+  await modal.getByLabel(/Rule Name/).fill('代号初版');
+  const patternInput = modal.getByPlaceholder('Exact keyword text');
   await patternInput.fill('绝密代号');
-  await modal.getByPlaceholder(/替换文本/).fill('[CODE]');
+  await modal.getByPlaceholder(/Replacement/).fill('[CODE]');
   // 点击遮罩左上角边缘
   await modal.click({ position: { x: 8, y: 8 } });
   await expect(modal).toBeVisible();
@@ -209,7 +211,7 @@ test('规则逐条展示、弹窗点击外部不误关、支持编辑已有规�
   const testInput = modal.getByTestId('rule-test-input');
   await testInput.fill('第一行：绝密代号启动\n第二行：确认绝密代号无误');
   const testOutput = modal.getByTestId('rule-test-output');
-  await expect(modal.getByText('命中 2 处')).toBeVisible({ timeout: 5000 });
+  await expect(modal.getByText('2 matches')).toBeVisible({ timeout: 5000 });
   await expect(testOutput.locator('mark')).toHaveCount(2);
   await expect(testOutput).toContainText('第一行：[CODE]启动');
   await expect(testOutput).toContainText('第二行：确认[CODE]无误');
@@ -221,14 +223,14 @@ test('规则逐条展示、弹窗点击外部不误关、支持编辑已有规�
   const lastRow = rows.last();
   await lastRow.getByRole('switch').click();
   await expect(lastRow.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
-  await lastRow.getByRole('button', { name: '编辑' }).click();
+  await lastRow.getByRole('button', { name: 'Edit' }).click();
 
   const editModal = page.getByTestId('add-rule-modal');
-  await expect(editModal.getByText('编辑规则')).toBeVisible();
-  await editModal.getByLabel(/规则名称/).fill('代号脱敏');
-  await editModal.getByPlaceholder(/替换文本/).fill('[SECRET_CODE]');
+  await expect(editModal.getByText('Edit Rule')).toBeVisible();
+  await editModal.getByLabel(/Rule Name/).fill('代号脱敏');
+  await editModal.getByPlaceholder(/Replacement/).fill('[SECRET_CODE]');
   await editModal.getByTestId('rule-test-input').fill('测试绝密代号');
-  await expect(editModal.getByText('命中 1 处')).toBeVisible({ timeout: 5000 });
+  await expect(editModal.getByText('1 match')).toBeVisible({ timeout: 5000 });
   await expect(editModal.getByTestId('rule-test-output')).toContainText('测试[SECRET_CODE]');
 
   await editModal.getByTestId('confirm-add-rule').click();
@@ -239,29 +241,29 @@ test('规则逐条展示、弹窗点击外部不误关、支持编辑已有规�
 
 test('站点拦截：批量绑定方案可正确切回「跟随当前方案」', async ({ extCtx, extensionId }) => {
   const page = await openOptions(extCtx, extensionId);
-  await page.getByText('站点拦截').click();
+  await page.getByText('Site Interception').click();
 
   // 选中第一行站点（*.chatgpt.com），先将其显式绑定到「默认方案」
   const firstSiteRow = page.locator('div.grid', { hasText: '*.chatgpt.com' }).first();
   await firstSiteRow.locator('input[type="checkbox"]').check();
-  const batchSchemeSelect = page.getByLabel('绑定方案');
+  const batchSchemeSelect = page.getByLabel('Scheme');
   await expect(batchSchemeSelect).toBeVisible();
   const defaultOptionValue = await batchSchemeSelect
-    .locator('option', { hasText: '默认方案' })
+    .locator('option', { hasText: 'Default Scheme' })
     .getAttribute('value');
   await batchSchemeSelect.selectOption(defaultOptionValue!);
   await expect(firstSiteRow.locator('select').first()).toHaveValue(defaultOptionValue!);
 
   // 再次勾选，批量切回「跟随当前方案」
   await firstSiteRow.locator('input[type="checkbox"]').check();
-  await page.getByLabel('绑定方案').selectOption({ label: '跟随当前方案' });
+  await page.getByLabel('Scheme').selectOption({ label: 'Follow Active Scheme' });
   await expect(firstSiteRow.locator('select').first()).toHaveValue('');
 });
 
 test('方案管理：无需打开编辑弹窗即可直接下拉切换规则替换方式', async ({ extCtx, extensionId }) => {
   const page = await openOptions(extCtx, extensionId);
-  const emailRow = page.locator('[draggable="true"]', { hasText: '邮箱' }).first();
-  const modeSelect = emailRow.getByLabel('替换方式');
+  const emailRow = page.locator('[draggable="true"]', { hasText: 'Email Address' }).first();
+  const modeSelect = emailRow.getByLabel('Replacement Mode');
   await expect(modeSelect).toHaveValue('numbered');
   await expect(emailRow).toContainText('[EMAIL_n]');
 
@@ -273,10 +275,10 @@ test('方案管理：无需打开编辑弹窗即可直接下拉切换规则替�
 
   // 直接切换为「掩码」，摘要同步变为掩码格式，刷新页面后仍持久化生效
   await modeSelect.selectOption('mask');
-  await expect(emailRow).toContainText('掩码(留首1·留尾1)');
+  await expect(emailRow).toContainText('Mask(Head1·Tail1');
   await page.reload();
-  const reloadedEmailRow = page.locator('[draggable="true"]', { hasText: '邮箱' }).first();
-  await expect(reloadedEmailRow.getByLabel('替换方式')).toHaveValue('mask');
+  const reloadedEmailRow = page.locator('[draggable="true"]', { hasText: 'Email Address' }).first();
+  await expect(reloadedEmailRow.getByLabel('Replacement Mode')).toHaveValue('mask');
 });
 
 test('版本更新提示：应用商店新版本就绪时配置页与 Popup 显示红点及重启更新按钮', async ({
@@ -287,7 +289,7 @@ test('版本更新提示：应用商店新版本就绪时配置页与 Popup 显�
   await expect(page.getByTestId('options-update-dot')).toHaveCount(0);
 
   // 已移除命令行升级与本地安装目录配置
-  await page.getByRole('button', { name: /设置与数据/ }).click();
+  await page.getByRole('button', { name: /Settings & Data/ }).click();
   await expect(page.getByTestId('settings-install-dir')).toHaveCount(0);
 
   // 1) 模拟 Chrome 应用商店已下载完新版本 v99.0.0（ready: true）
@@ -303,16 +305,16 @@ test('版本更新提示：应用商店新版本就绪时配置页与 Popup 显�
   );
 
   await expect(page.getByTestId('options-update-dot')).toBeVisible();
-  await expect(page.getByTestId('update-available-banner')).toContainText('新版本 v99.0.0 已就绪');
-  await expect(page.getByTestId('settings-reload-extension')).toHaveText('立即重启更新');
+  await expect(page.getByTestId('update-available-banner')).toContainText('Version v99.0.0 ready');
+  await expect(page.getByTestId('settings-reload-extension')).toHaveText('Restart to Update');
   await expect(page.getByTestId('settings-copy-update-cmd')).toHaveCount(0);
 
   // Popup 同步显示红点、就绪横幅与「立即重启更新」，无命令行复制按钮
   const popup = await extCtx.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
   await expect(popup.getByTestId('popup-update-dot')).toBeVisible();
-  await expect(popup.getByTestId('popup-update-banner')).toContainText('新版本 v99.0.0 已就绪');
-  await expect(popup.getByTestId('popup-reload-extension')).toHaveText('立即重启更新');
+  await expect(popup.getByTestId('popup-update-banner')).toContainText('Version v99.0.0 ready');
+  await expect(popup.getByTestId('popup-reload-extension')).toHaveText('Restart to Update');
   await expect(popup.getByTestId('popup-copy-update-cmd')).toHaveCount(0);
 
   // 2) 检测到新版本但仍在后台下载时（ready: false），仅提示下载中而不显示重启按钮
@@ -326,9 +328,9 @@ test('版本更新提示：应用商店新版本就绪时配置页与 Popup 显�
       },
     }),
   );
-  await expect(page.getByTestId('update-available-banner')).toContainText('Chrome 正在后台下载');
+  await expect(page.getByTestId('update-available-banner')).toContainText('Chrome is downloading');
   await expect(page.getByTestId('settings-reload-extension')).toHaveCount(0);
-  await expect(popup.getByTestId('popup-update-banner')).toContainText('Chrome 正在后台下载');
+  await expect(popup.getByTestId('popup-update-banner')).toContainText('Chrome is downloading');
   await expect(popup.getByTestId('popup-reload-extension')).toHaveCount(0);
 
   // 3) 当远端版本不高于当前版本时，红点与更新横幅自动熄灭
@@ -359,7 +361,7 @@ test('全局模式：例外站点修改时保存按钮变黑，点击保存落�
       'vesper:settings': { ...current, siteScope: 'global' },
     });
   });
-  await page.getByText('站点拦截').click();
+  await page.getByText('Site Interception').click();
 
   const textarea = page.getByTestId('exclude-hosts-textarea');
   const saveBtn = page.getByTestId('save-exclude-hosts');
@@ -399,7 +401,7 @@ test('全局模式：例外站点修改时保存按钮变黑，点击保存落�
   await expect(saveBtn).toBeDisabled();
   await expect(saveBtn).toHaveClass(/bg-neutral-200/);
   await expect.poll(async () => (await readBgRgb())[0]).toBeGreaterThan(200);
-  await expect(page.getByText('已保存')).toBeVisible();
+  await expect(page.getByText('Saved')).toBeVisible();
 
   const afterSave = await page.evaluate(async () => {
     const res = await chrome.storage.local.get('vesper:settings');
@@ -410,7 +412,7 @@ test('全局模式：例外站点修改时保存按钮变黑，点击保存落�
 
 test('全局模式未授权时使用红色文字展示相关授权提示信息', async ({ extCtx, extensionId }) => {
   const page = await openOptions(extCtx, extensionId);
-  await page.getByText('站点拦截').click();
+  await page.getByText('Site Interception').click();
 
   const readTextRgb = (locator: import('@playwright/test').Locator) =>
     locator.evaluate((el) => {
@@ -427,7 +429,7 @@ test('全局模式未授权时使用红色文字展示相关授权提示信息',
   // 1) 默认未授予 *://*/* 时，「全局模式」卡片内显示红色未授权提示
   const needGrant = page.getByTestId('global-need-grant');
   await expect(needGrant).toBeVisible();
-  await expect(needGrant).toContainText('尚未授权「访问所有网站」，点击本卡片完成授权');
+  await expect(needGrant).toContainText('All-sites permission not granted yet');
   const cardRgb = await readTextRgb(needGrant);
   expect(cardRgb[0]).toBeGreaterThan(180);
   expect(cardRgb[1]).toBeLessThan(70);
@@ -437,10 +439,10 @@ test('全局模式未授权时使用红色文字展示相关授权提示信息',
   await page.evaluate(() => {
     chrome.permissions.request = () => Promise.resolve(false);
   });
-  await page.getByRole('button', { name: /全局模式/ }).click();
+  await page.getByRole('button', { name: /Global Mode/ }).click();
   const notice = page.getByTestId('sites-notice');
   await expect(notice).toBeVisible();
-  await expect(notice).toContainText('尚未授予「访问所有网站」权限');
+  await expect(notice).toContainText('All-sites permission was not granted');
   const noticeRgb = await readTextRgb(notice);
   expect(noticeRgb[0]).toBeGreaterThan(180);
   expect(noticeRgb[1]).toBeLessThan(70);
@@ -471,7 +473,7 @@ test('历史未命名规则兼容：列表与工作台标签正常展示兜底�
     await chrome.storage.local.set({ 'vesper:schemes': schemes });
   });
   await page.reload();
-  await expect(page.getByText('默认方案')).toBeVisible();
+  await expect(page.getByText('Default Scheme')).toBeVisible();
 
   // 配置页列表用 pattern 兜底展示名称，不报错
   const legacyRow = page.locator('[data-rule-id="legacy_unnamed_kw"]');
@@ -489,13 +491,13 @@ test('历史未命名规则兼容：列表与工作台标签正常展示兜底�
   await wb.close();
 
   // 在配置页编辑历史规则：直接保存提示名称必填，补全名称后可正常保存
-  await legacyRow.getByRole('button', { name: '编辑' }).click();
+  await legacyRow.getByRole('button', { name: 'Edit' }).click();
   const modal = page.getByTestId('add-rule-modal');
   await modal.getByTestId('confirm-add-rule').click();
-  await expect(modal.getByText('请先填写规则名称').first()).toBeVisible();
+  await expect(modal.getByText('Please enter a rule name').first()).toBeVisible();
   await expect(modal).toBeVisible();
 
-  await modal.getByLabel(/规则名称/).fill('核心项目词');
+  await modal.getByLabel(/Rule Name/).fill('核心项目词');
   await modal.getByTestId('confirm-add-rule').click();
   await expect(modal).toHaveCount(0);
   await expect(legacyRow).toContainText('核心项目词');

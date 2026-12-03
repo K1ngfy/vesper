@@ -58,7 +58,7 @@ test('已打开的 Antigravity 页面在启用站点后立即拦截粘贴', asyn
       await editor.locator('textarea').focus();
       await page.evaluate(() => navigator.clipboard.writeText('demo@example.com'));
       await page.keyboard.press('ControlOrMeta+V');
-      await expect(editor.getByRole('dialog', { name: '粘贴预览' })).toBeVisible();
+      await expect(editor.getByRole('dialog', { name: 'Paste Preview' })).toBeVisible();
       await expect(editor.locator('textarea')).toHaveValue('');
       // Accessibility exposes the closed shadow preview to keyboard users.
       const cdp = await ctx.newCDPSession(
@@ -72,19 +72,19 @@ test('已打开的 Antigravity 页面在启用站点后立即拦截粘贴', asyn
         );
       };
       await expect.poll(checked).toEqual(['true']);
-      await editor.getByRole('button', { name: '取消' }).focus();
+      await editor.getByRole('button', { name: 'Cancel' }).focus();
       await page.keyboard.press('Shift+Tab');
       await page.keyboard.press('Space');
       await expect.poll(checked).toEqual(['false']);
       await page.keyboard.press('Space');
       await expect.poll(checked).toEqual(['true']);
-      await editor.getByRole('button', { name: '脱敏粘贴' }).click();
+      await editor.getByRole('button', { name: 'Paste Redacted' }).click();
       await expect(editor.locator('textarea')).toHaveValue('[EMAIL_1]');
 
       await page.reload();
       await editor.locator('textarea').focus();
       await page.keyboard.press('ControlOrMeta+V');
-      await expect(editor.getByRole('dialog', { name: '粘贴预览' })).toBeVisible();
+      await expect(editor.getByRole('dialog', { name: 'Paste Preview' })).toBeVisible();
 
       // An unrelated parent embedding the same editor must not inherit the remote site's policy.
       await ctx.route('https://other.google.com/**', (route) =>
