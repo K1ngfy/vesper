@@ -41,8 +41,8 @@ test('扩展加载后 SW 启动、Popup 渲染品牌页', async ({ extCtx, exten
   expect(extensionId).toBeTruthy();
   const page = await extCtx.newPage();
   await page.goto(`chrome-extension://${extensionId}/popup.html`);
-  await expect(page.getByText('VESPER')).toBeVisible();
-  await expect(page.getByText('粘贴之前，先过一遍暮星。')).toBeVisible();
+  await expect(page.getByText('Vesper', { exact: true })).toBeVisible();
+  await expect(page.getByText('粘贴之前，先过一遍 Vesper。')).toBeVisible();
 });
 
 test('工作台页渲染双栏布局', async ({ extCtx, extensionId }) => {

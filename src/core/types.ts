@@ -1,5 +1,5 @@
 /**
- * VESPER 核心类型定义（依据 VESPEER.md 第 5 节）。
+ * Vesper 核心类型定义（依据 VESPEER.md 第 5 节）。
  * 本文件为纯 TS，禁止引入任何浏览器 / WXT API，保证可单测。
  */
 
@@ -61,6 +61,8 @@ export interface DesensitizeResult {
   durationMs: number;
   /** 有效命中总数。仅回传计数或一处命中拆成多个高亮时使用。 */
   hitCount?: number;
+  /** 按 ruleId 汇总的命中次数（供 Worker 非预览模式在裁剪 hits 后仍能准确记录匿名本地统计）。 */
+  ruleHitCounts?: Record<string, number>;
 }
 
 export type SiteMode = 'auto' | 'preview' | 'warn-only';

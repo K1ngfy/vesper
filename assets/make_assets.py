@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""生成 VESPER 扩展图标套 + 社媒宣传海报（极简黑白 · 半阖之瞳 Veiled Eye）。
+"""生成 Vesper 扩展图标套、宣传海报与 Chrome 应用商店宣传图（极简黑白 · 半阖之瞳 Veiled Eye）。
 
-品牌依据：极简黑白主题（#111111 / #ffffff），使用「半阖之瞳」纯矢量徽标（无星号），
+品牌依据：极简黑白主题（#111111 / #ffffff），使用「半阖之瞳」纯矢量徽标，
 8× 超采样抗锯齿输出标准 8-bit RGBA PNG（透明圆角，兼容各版本 Chrome / Edge）。
-旧版本留档：assets/poster_1080_color.png 与 assets/icon_color_backup/。
+Chrome 应用商店宣传图输出为 24-bit 无透明通道 RGB PNG。
 """
 import math
 import os
@@ -103,10 +103,14 @@ def make_icon(size):
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
-for S in (16, 32, 48, 96, 128, 512):
+for S in (16, 32, 48, 96, 128):
     out_path = os.path.join(ICON_DIR, f"{S}.png")
     make_icon(S).save(out_path, format="PNG", optimize=True)
     print("icon", S, "->", out_path)
+
+icon_512_path = os.path.join(ASSETS, "icon_512.png")
+make_icon(512).save(icon_512_path, format="PNG", optimize=True)
+print("icon 512 ->", icon_512_path)
 
 
 # ---------- 文本工具 ----------
@@ -138,20 +142,20 @@ d = ImageDraw.Draw(canvas)
 emblem_sz = 264
 canvas.alpha_composite(draw_emblem(emblem_sz, color=INK, pad_ratio=0.0, supersample=4), ((W - emblem_sz) // 2, 92))
 
-draw_centered(d, 540, 372, "VESPER", font(52), INK, spacing=20)
-draw_centered(d, 540, 442, "粘贴之前，先过一遍暮星。", font(58), INK)
-draw_centered(d, 540, 532, "把敏感信息挡在 AI 门外，全程在你的设备本地完成", font(30), DIM)
+draw_centered(d, 540, 372, "Vesper", font(54), INK, spacing=6)
+draw_centered(d, 540, 442, "粘贴之前，先过一遍 Vesper。", font(54), INK)
+draw_centered(d, 540, 530, "把敏感信息挡在 AI 门外，全程在你的设备本地完成", font(30), DIM)
 
 pills = [
     "纯本地处理 · 零服务器零上传",
     "多套脱敏方案 · 一键切换",
-    "中文优先 · 身份证/手机号/IP/密钥",
-    "免费使用 · 不限次数",
+    "33 个内置检测器 · 覆盖中英文隐私",
+    "工作台审阅 · 文件导入与还原",
 ]
 cw, ch, gx, gy = 470, 116, 30, 26
 x0 = (W - (2 * cw + gx)) / 2.0
 y0 = 606
-fp = font(27)
+fp = font(25)
 for i, txt in enumerate(pills):
     bx = x0 + (i % 2) * (cw + gx)
     by = y0 + (i // 2) * (ch + gy)
@@ -165,4 +169,90 @@ draw_centered(d, 540, 1018, "Chrome / Edge 浏览器扩展", font(22), TAGG)
 out = os.path.join(ASSETS, "poster_1080.png")
 canvas.convert("RGB").save(out)
 print("poster ->", out)
+
+
+# ---------- Chrome 应用商店小宣传图（440×280，24-bit RGB PNG 无透明通道） ----------
+def make_store_promo():
+    pw, ph = 440, 280
+    img = Image.new("RGBA", (pw, ph), PAPER + (255,))
+    pd = ImageDraw.Draw(img)
+
+    emblem_size = 86
+    img.alpha_composite(
+        draw_emblem(emblem_size, color=INK, pad_ratio=0.0, supersample=6),
+        ((pw - emblem_size) // 2, 34),
+    )
+    draw_centered(pd, pw / 2.0, 130, "Vesper", font(30), INK, spacing=3)
+    draw_centered(pd, pw / 2.0, 174, "粘贴之前，先过一遍 Vesper。", font(19), DIM)
+
+    # 底部极简黑条
+    pd.rectangle([0, ph - 48, pw, ph], fill=INK + (255,))
+    draw_centered(pd, pw / 2.0, ph - 34, "纯本地 AI 粘贴脱敏 · 零上传", font(15), PAPER)
+
+    promo_out = os.path.join(ASSETS, "store_promo_440x280.png")
+    img.convert("RGB").save(promo_out, format="PNG")
+    print("store promo ->", promo_out)
+
+
+# ---------- Chrome 应用商店大宣传图（1400×560，24-bit RGB PNG 无透明通道） ----------
+def make_store_marquee():
+    mw, mh = 1400, 560
+    img = Image.new("RGBA", (mw, mh), PAPER + (255,))
+    md = ImageDraw.Draw(img)
+
+    # 左侧品牌视觉块
+    emblem_size = 180
+    left_cx = 360
+    img.alpha_composite(
+        draw_emblem(emblem_size, color=INK, pad_ratio=0.0, supersample=4),
+        (left_cx - emblem_size // 2, 128),
+    )
+    draw_centered(md, left_cx, 336, "Vesper", font(48), INK, spacing=5)
+    draw_centered(md, left_cx, 404, "Your words pass. Your secrets don't.", font(20), DIM)
+
+    # 中间细分割线
+    md.line([(650, 96), (650, 464)], fill=BORDER + (255,), width=2)
+
+    # 右侧核心卖点与特性胶囊
+    right_x = 716
+    md.text((right_x, 108), "粘贴之前，先过一遍 Vesper。", font=font(38), fill=INK)
+    md.text(
+        (right_x, 164),
+        "在文本进入 AI 平台前，于本机完成敏感信息脱敏",
+        font=font(22),
+        fill=DIM,
+    )
+
+    marquee_pills = [
+        "100% 本地处理 · 零上传零统计",
+        "33 个内置检测器 · 自定义规则",
+        "按站点渐进授权 · 最小权限",
+        "工作台审阅 · 双向同步滚动与还原",
+    ]
+    pw_box, ph_box, gx_box, gy_box = 286, 76, 20, 18
+    py_start = 238
+    fp_box = font(16)
+    for idx, label in enumerate(marquee_pills):
+        bx = right_x + (idx % 2) * (pw_box + gx_box)
+        by = py_start + (idx // 2) * (ph_box + gy_box)
+        draw_pill(md, [bx, by, bx + pw_box, by + ph_box], label, fp_box)
+
+    # 底部细黑底栏
+    md.rectangle([0, mh - 54, mw, mh], fill=INK + (255,))
+    draw_centered(
+        md,
+        mw / 2.0,
+        mh - 37,
+        "Chrome / Edge Manifest V3 · 本地优先的隐私防护扩展",
+        font(17),
+        PAPER,
+    )
+
+    marquee_out = os.path.join(ASSETS, "store_marquee_1400x560.png")
+    img.convert("RGB").save(marquee_out, format="PNG")
+    print("store marquee ->", marquee_out)
+
+
+make_store_promo()
+make_store_marquee()
 print("DONE")

@@ -203,7 +203,7 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     await pasteInto(page, '#ta', '星辰科技的项目 zhangsan@acme.com 结束');
     await expect(page.locator('#ta')).toHaveValue('公司A的项目 [EMAIL_1] 结束');
     // Toast（Shadow DOM，Playwright 可穿透 open shadow root）
-    await expect(page.getByText(/VESPER 已脱敏 2 处/)).toBeVisible();
+    await expect(page.getByText(/Vesper 已脱敏 2 处/)).toBeVisible();
   });
 
   test('preview 模式：contenteditable 弹预览，确认后回填', async ({ page }) => {
@@ -377,7 +377,7 @@ test.describe('粘贴拦截全链路（真实构建产物 + chrome API 桩）', 
     });
     await pasteInto(page, '#ce', '联系星辰科技\n第二行');
     await expect(editor).toHaveText('联系公司A\n第二行');
-    await expect(page.getByText(/VESPER 已脱敏 1 处/)).toBeVisible();
+    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('联系星辰科技\n第二行');
   });
 
@@ -485,7 +485,7 @@ test.describe('富文本分批回填', () => {
     await pasteInto(page, '#ce', original);
     await expect(editor).toHaveText('开头替换结尾');
     await page.locator('[data-act="confirm"]').click();
-    await expect(page.getByText(/VESPER 已脱敏 1 处/)).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible({ timeout: 15000 });
     await expect(editor).toHaveAttribute('data-yielded', 'true');
     expect(await editor.innerText()).toBe('开头' + redacted + '结尾');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(original);
@@ -540,7 +540,7 @@ test.describe('富文本分批回填', () => {
       });
     });
     await pasteInto(page, '#ce', original);
-    await expect(page.getByText(/VESPER 已脱敏 1 处/)).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible({ timeout: 15000 });
     await expect(editor).toHaveAttribute('data-rebuilt', 'true');
     expect(await editor.innerText()).toBe(redacted);
   });
@@ -559,7 +559,7 @@ test.describe('富文本分批回填', () => {
       });
     });
     await pasteInto(page, '#ce', '星辰科技\n\n  <标签>\t内容  \n');
-    await expect(page.getByText(/VESPER 已脱敏 1 处/)).toBeVisible();
+    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible();
     expect(await editor.textContent()).toBe('公司A\n\n  <标签>\t内容  \n');
   });
 
@@ -582,7 +582,7 @@ test.describe('富文本分批回填', () => {
       });
     });
     await pasteInto(page, '#ce', longText);
-    await expect(page.getByText(/VESPER 已脱敏 1 处/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible({ timeout: 5000 });
     await expect(editor).toHaveAttribute('data-paste-count', '1');
     expect(await editor.textContent()).toBe(expected);
   });
@@ -605,7 +605,7 @@ test.describe('富文本分批回填', () => {
       });
     });
     await pasteInto(page, '#ce', longText);
-    await expect(page.getByText(/VESPER 已脱敏 1 处/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible({ timeout: 5000 });
     await expect(editor).toHaveAttribute('data-paste-count', '1');
     expect(await editor.textContent()).toBe(expected);
   });
@@ -630,7 +630,7 @@ test.describe('富文本分批回填', () => {
     await expect(editor).toHaveText('');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
 
-    // 二次粘贴时由 approvedPaste 原生放行，不再被 VESPER 重复拦截
+    // 二次粘贴时由 approvedPaste 原生放行，不再被 Vesper 重复拦截
     await editor.evaluate((el) => {
       el.addEventListener(
         'paste',

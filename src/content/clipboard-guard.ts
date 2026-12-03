@@ -2,7 +2,7 @@
  * 合成粘贴期间的剪贴板读取守卫（同时支持宿主页面 MAIN world 与测试环境挂载）。
  *
  * 背景：
- * 当用户在 VESPER 预览弹窗点击「脱敏粘贴」后，VESPER 会向富文本编辑器派发携带脱敏文本的
+ * 当用户在 Vesper 预览弹窗点击「脱敏粘贴」后，Vesper 会向富文本编辑器派发携带脱敏文本的
  * 合成 `ClipboardEvent('paste')`。部分站点（如 AI 对话框的附件/富文本粘贴处理器）会在其
  * `paste` 监听器中调用 `navigator.clipboard.read()` 或 `navigator.clipboard.readText()`：
  * 1. 由于点击「脱敏粘贴」按钮产生了瞬态用户激活（click 手势而非原生 Cmd+V 快捷键），

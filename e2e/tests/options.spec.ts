@@ -279,45 +279,72 @@ test('方案管理：无需打开编辑弹窗即可直接下拉切换规则替�
   await expect(reloadedEmailRow.getByLabel('替换方式')).toHaveValue('mask');
 });
 
-test('版本更新提示：存在新版本时配置页顶部 Tab 与 Popup 配置入口显示红点', async ({
+test('版本更新提示：应用商店新版本就绪时配置页与 Popup 显示红点及重启更新按钮', async ({
   extCtx,
   extensionId,
 }) => {
   const page = await openOptions(extCtx, extensionId);
   await expect(page.getByTestId('options-update-dot')).toHaveCount(0);
 
-  // 模拟检测到 GitHub Release 新版本 v99.0.0
+  // 已移除命令行升级与本地安装目录配置
+  await page.getByRole('button', { name: /设置与数据/ }).click();
+  await expect(page.getByTestId('settings-install-dir')).toHaveCount(0);
+
+  // 1) 模拟 Chrome 应用商店已下载完新版本 v99.0.0（ready: true）
   await page.evaluate(() =>
     chrome.storage.local.set({
       'vesper:update': {
         checkedAt: Date.now(),
+        status: 'update_available',
         latestVersion: '99.0.0',
-        releaseUrl: 'https://github.com/K1ngfy/vesper/releases/tag/v99.0.0',
+        ready: true,
       },
     }),
   );
 
-  // 配置页顶部「设置与数据」Tab 实时出现红点，点进可见下载横幅
   await expect(page.getByTestId('options-update-dot')).toBeVisible();
-  await page.getByRole('button', { name: /设置与数据/ }).click();
-  await expect(page.getByTestId('update-available-banner')).toContainText('发现新版本 v99.0.0');
+  await expect(page.getByTestId('update-available-banner')).toContainText('新版本 v99.0.0 已就绪');
+  await expect(page.getByTestId('settings-reload-extension')).toHaveText('立即重启更新');
+  await expect(page.getByTestId('settings-copy-update-cmd')).toHaveCount(0);
 
-  // Popup「配置」入口同步显示红点
+  // Popup 同步显示红点、就绪横幅与「立即重启更新」，无命令行复制按钮
   const popup = await extCtx.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
   await expect(popup.getByTestId('popup-update-dot')).toBeVisible();
+  await expect(popup.getByTestId('popup-update-banner')).toContainText('新版本 v99.0.0 已就绪');
+  await expect(popup.getByTestId('popup-reload-extension')).toHaveText('立即重启更新');
+  await expect(popup.getByTestId('popup-copy-update-cmd')).toHaveCount(0);
 
-  // 当远端版本不高于当前版本时，红点自动熄灭
+  // 2) 检测到新版本但仍在后台下载时（ready: false），仅提示下载中而不显示重启按钮
   await page.evaluate(() =>
     chrome.storage.local.set({
       'vesper:update': {
         checkedAt: Date.now(),
+        status: 'update_available',
+        latestVersion: '99.0.0',
+        ready: false,
+      },
+    }),
+  );
+  await expect(page.getByTestId('update-available-banner')).toContainText('Chrome 正在后台下载');
+  await expect(page.getByTestId('settings-reload-extension')).toHaveCount(0);
+  await expect(popup.getByTestId('popup-update-banner')).toContainText('Chrome 正在后台下载');
+  await expect(popup.getByTestId('popup-reload-extension')).toHaveCount(0);
+
+  // 3) 当远端版本不高于当前版本时，红点与更新横幅自动熄灭
+  await page.evaluate(() =>
+    chrome.storage.local.set({
+      'vesper:update': {
+        checkedAt: Date.now(),
+        status: 'no_update',
         latestVersion: '0.0.1',
       },
     }),
   );
   await expect(page.getByTestId('options-update-dot')).toHaveCount(0);
+  await expect(page.getByTestId('update-available-banner')).toHaveCount(0);
   await expect(popup.getByTestId('popup-update-dot')).toHaveCount(0);
+  await expect(popup.getByTestId('popup-update-banner')).toHaveCount(0);
 });
 
 test('全局模式：例外站点修改时保存按钮变黑，点击保存落盘后变灰', async ({

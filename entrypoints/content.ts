@@ -8,7 +8,7 @@
  * background.ts 中 chrome.scripting.registerContentScripts 的 matches 决定。
  *
  * 护栏（硬性）：
- * - 密码框、不可编辑区域、VESPER 自身 UI 内永不拦截；
+ * - 密码框、不可编辑区域、Vesper 自身 UI 内永不拦截；
  * - 只处理 text/plain；图片/文件粘贴不受影响；
  * - 回填由扩展完成。编辑器收到的合成粘贴事件不会再次触发拦截；
  * - 同步检查无命中时保留站点默认粘贴。
@@ -489,15 +489,19 @@ async function applyDesensitized(
       );
     }
     void sendMessage({ type: 'INCREMENT_COUNT' }).catch(() => {});
-    const ruleHitCounts: Record<string, number> = {};
-    for (const hit of res.hits) {
-      ruleHitCounts[hit.ruleId] = (ruleHitCounts[hit.ruleId] ?? 0) + 1;
+    const ruleHitCounts: Record<string, number> = res.ruleHitCounts ? { ...res.ruleHitCounts } : {};
+    if (!res.ruleHitCounts) {
+      for (const hit of res.hits) {
+        ruleHitCounts[hit.ruleId] = (ruleHitCounts[hit.ruleId] ?? 0) + 1;
+      }
     }
-    void sendMessage({
-      type: 'RECORD_STATS',
-      schemeId,
-      site: location.hostname,
-      ruleHitCounts,
-    }).catch(() => {});
+    if (Object.keys(ruleHitCounts).length > 0) {
+      void sendMessage({
+        type: 'RECORD_STATS',
+        schemeId,
+        site: location.hostname,
+        ruleHitCounts,
+      }).catch(() => {});
+    }
   }
 }

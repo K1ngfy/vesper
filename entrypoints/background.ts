@@ -42,129 +42,98 @@ import { genId } from '@/src/core/presets';
 import { resolveRuleStatsKey } from '@/src/core/stats';
 import { restore } from '@/src/core/restore';
 import {
-  GITHUB_LATEST_API_URL,
+  buildUpdateReadyState,
   hasAvailableUpdate,
-  parseGithubReleasePayload,
+  isUpdateReadyToReload,
+  resolveStoreUpdateCheck,
+  type UpdateCheckStatus,
   type UpdateState,
 } from '@/src/core/update';
 import { VESPER_LOGO_PATHS, VESPER_LOGO_VIEWBOX } from '@/src/brand';
 
-const UPDATE_ALARM_NAME = 'vesper-check-update';
-const UPDATE_CHECK_INTERVAL_MINUTES = 12 * 60; // 12 小时定期检查
-const UPDATE_CHECK_INTERVAL_MS = UPDATE_CHECK_INTERVAL_MINUTES * 60 * 1000;
+const LEGACY_UPDATE_ALARM_NAME = 'vesper-check-update';
 let checkingUpdate: Promise<UpdateState> | undefined;
 
+async function clearLegacyUpdateAlarm(): Promise<void> {
+  await chrome.alarms?.clear(LEGACY_UPDATE_ALARM_NAME).catch(() => {});
+}
+
 async function syncUpdateBadge(state?: UpdateState): Promise<void> {
-  if (!chrome.action) return;
-  const resolved = state ?? (await getUpdateState());
   const currentVersion = chrome.runtime.getManifest().version;
+  let resolved = state ?? (await getUpdateState());
   const available =
     hasAvailableUpdate(currentVersion, resolved) && Boolean(resolved?.latestVersion);
+  if (!available && resolved?.latestVersion) {
+    resolved = { checkedAt: resolved.checkedAt || Date.now(), status: 'no_update' };
+    await saveUpdateState(resolved).catch(() => {});
+  }
+  if (!chrome.action) return;
   try {
     await chrome.action.setBadgeText({ text: available ? '1' : '' });
     if (available) {
+      const ready = isUpdateReadyToReload(currentVersion, resolved);
       await chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
       await chrome.action.setBadgeTextColor?.({ color: '#ffffff' });
       await chrome.action.setTitle({
-        title: `VESPER · 发现新版本 v${resolved!.latestVersion}`,
+        title: ready
+          ? `Vesper · 新版本 v${resolved!.latestVersion} 已就绪，点击重启更新`
+          : `Vesper · 发现新版本 v${resolved!.latestVersion}（正在后台下载）`,
       });
     } else {
-      await chrome.action.setTitle({ title: 'VESPER' });
+      await chrome.action.setTitle({ title: 'Vesper' });
     }
   } catch {
     // 部分测试环境或受限上下文下 action badge API 可能不可用
   }
 }
 
-async function doCheckForUpdates(): Promise<UpdateState> {
-  const previous = await getUpdateState();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+async function requestStoreUpdateCheck(): Promise<{ status: UpdateCheckStatus; version?: string }> {
+  if (typeof chrome.runtime.requestUpdateCheck !== 'function') {
+    return { status: 'unsupported' };
+  }
   try {
-    const resp = await fetch(GITHUB_LATEST_API_URL, {
-      method: 'GET',
-      credentials: 'omit',
-      cache: 'no-store',
-      headers: { Accept: 'application/vnd.github+json' },
-      signal: controller.signal,
-    });
-    if (resp.status === 404) {
-      const next: UpdateState = { checkedAt: Date.now() };
-      await saveUpdateState(next);
-      await syncUpdateBadge(next);
-      return next;
-    }
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
-    const data: unknown = await resp.json();
-    const parsed = parseGithubReleasePayload(data, Date.now());
-    // 若本次解析异常但此前已有有效版本缓存，保留最新已知版本供红点判断
-    const next: UpdateState = parsed.lastError
-      ? {
-          ...previous,
-          checkedAt: parsed.checkedAt,
-          lastError: parsed.lastError,
+    const res = await new Promise<{
+      status: string;
+      details?: { version?: string };
+    }>((resolve) => {
+      chrome.runtime.requestUpdateCheck((status, details) => {
+        if (chrome.runtime.lastError) {
+          resolve({ status: 'no_update' });
+          return;
         }
-      : parsed;
-    await saveUpdateState(next);
-    await syncUpdateBadge(next);
-    return next;
-  } catch (err) {
-    const message =
-      err instanceof Error && err.name === 'AbortError'
-        ? '连接超时'
-        : err instanceof Error
-          ? err.message
-          : '网络请求失败';
-    const next: UpdateState = {
-      ...previous,
-      checkedAt: previous?.checkedAt ?? 0,
-      lastError: message,
-    };
-    await saveUpdateState(next);
-    return next;
-  } finally {
-    clearTimeout(timer);
+        resolve({ status, details });
+      });
+    });
+    const status =
+      res.status === 'update_available' || res.status === 'no_update' || res.status === 'throttled'
+        ? res.status
+        : 'unsupported';
+    return { status, version: res.details?.version };
+  } catch {
+    return { status: 'unsupported' };
   }
 }
 
-async function checkForUpdates(force = false): Promise<UpdateState> {
-  if (!force && !checkingUpdate) {
-    const cached = await getUpdateState();
-    if (cached?.checkedAt && Date.now() - cached.checkedAt < UPDATE_CHECK_INTERVAL_MS) {
-      return cached;
-    }
-  }
+async function doCheckForUpdates(): Promise<UpdateState> {
+  const previous = await getUpdateState();
+  const currentVersion = chrome.runtime.getManifest().version;
+  const result = await requestStoreUpdateCheck();
+  const next = resolveStoreUpdateCheck(
+    currentVersion,
+    result.status,
+    result.version,
+    previous,
+    Date.now(),
+  );
+  await saveUpdateState(next);
+  await syncUpdateBadge(next);
+  return next;
+}
+
+async function checkForUpdates(): Promise<UpdateState> {
   return (checkingUpdate ??= doCheckForUpdates().finally(() => {
     checkingUpdate = undefined;
   }));
-}
-
-let alarmQueue: Promise<void> = Promise.resolve();
-
-function syncUpdateAlarm(): Promise<void> {
-  alarmQueue = alarmQueue.then(doSyncUpdateAlarm).catch(() => {});
-  return alarmQueue;
-}
-
-async function doSyncUpdateAlarm(): Promise<void> {
-  if (!chrome.alarms) return;
-  const settings = await getSettings();
-  const enabled = settings?.autoCheckUpdate ?? true;
-  if (!enabled) {
-    await chrome.alarms.clear(UPDATE_ALARM_NAME);
-    return;
-  }
-  const existing = await chrome.alarms.get(UPDATE_ALARM_NAME);
-  if (!existing) {
-    const state = await getUpdateState();
-    const overdue = !state?.checkedAt || Date.now() - state.checkedAt >= UPDATE_CHECK_INTERVAL_MS;
-    await chrome.alarms.create(UPDATE_ALARM_NAME, {
-      delayInMinutes: overdue ? 1 : UPDATE_CHECK_INTERVAL_MINUTES,
-      periodInMinutes: UPDATE_CHECK_INTERVAL_MINUTES,
-    });
-  }
 }
 
 const ENGINE_PAGE = '/engine.html';
@@ -643,9 +612,9 @@ async function handleRestoreSelection(
         }
         const msg = payload.changed
           ? copied
-            ? 'VESPER 已还原并复制'
+            ? 'Vesper 已还原并复制'
             : '已还原，但写入剪贴板失败'
-          : '未检测到可还原的占位符（请先用 VESPER 脱敏）';
+          : '未检测到可还原的占位符（请先用 Vesper 脱敏）';
         tip.append(svg, document.createTextNode(msg));
         tip.style.cssText =
           'position:fixed;top:16px;right:16px;z-index:2147483647;display:inline-flex;align-items:center;gap:6px;background:#111111;color:#ffffff;padding:10px 14px;border-radius:8px;font:13px -apple-system,"PingFang SC",sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.2);';
@@ -677,14 +646,14 @@ let menuQueue: Promise<void> = Promise.resolve();
 
 function createMenusOnce(): Promise<void> {
   const items: chrome.contextMenus.CreateProperties[] = [
-    { id: 'vesper-open-workbench', title: '打开 VESPER 工作台', contexts: ['action', 'page'] },
-    { id: 'vesper-open-sidepanel', title: '打开 VESPER 侧边栏', contexts: ['action', 'page'] },
+    { id: 'vesper-open-workbench', title: '打开 Vesper 工作台', contexts: ['action', 'page'] },
+    { id: 'vesper-open-sidepanel', title: '打开 Vesper 侧边栏', contexts: ['action', 'page'] },
     {
       id: 'vesper-desensitize-selection',
-      title: '用 VESPER 脱敏选中文本',
+      title: '用 Vesper 脱敏选中文本',
       contexts: ['selection'],
     },
-    { id: 'vesper-restore-selection', title: '用 VESPER 还原选中文本', contexts: ['selection'] },
+    { id: 'vesper-restore-selection', title: '用 Vesper 还原选中文本', contexts: ['selection'] },
   ];
 
   return (async () => {
@@ -700,7 +669,7 @@ function createMenusOnce(): Promise<void> {
           if (err) {
             // 重复 id 属可恢复状态（并发/旧实例残留）：改成更新标题即可
             if (!/duplicate/i.test(err.message ?? '')) {
-              console.warn('[VESPER] 右键菜单创建失败:', err.message);
+              console.warn('[Vesper] 右键菜单创建失败:', err.message);
             } else if (item.id) {
               void chrome.contextMenus
                 .update(item.id, { title: item.title })
@@ -716,7 +685,7 @@ function createMenusOnce(): Promise<void> {
 
 function setupContextMenus(): Promise<void> {
   menuQueue = menuQueue.then(createMenusOnce).catch((err) => {
-    console.warn('[VESPER] 右键菜单初始化失败:', (err as Error)?.message ?? err);
+    console.warn('[Vesper] 右键菜单初始化失败:', (err as Error)?.message ?? err);
   });
   return menuQueue;
 }
@@ -726,7 +695,7 @@ let syncQueue: Promise<void> = Promise.resolve();
 function syncContentScriptRegistrations(): Promise<void> {
   syncQueue = syncQueue
     .then(doSyncRegistrations)
-    .catch(() => console.warn('[VESPER] 内容脚本同步失败'));
+    .catch(() => console.warn('[Vesper] 内容脚本同步失败'));
   return syncQueue;
 }
 
@@ -814,7 +783,7 @@ async function doSyncRegistrations(): Promise<void> {
       await chrome.scripting.registerContentScripts([script]);
       if (script.id === 'vesper-antigravity-editor') activateRemote = true;
     } catch {
-      console.warn('[VESPER] 站点内容脚本注册失败');
+      console.warn('[Vesper] 站点内容脚本注册失败');
     }
   }
   // Registering at document_start only covers future navigations. Activate frames
@@ -856,45 +825,47 @@ export default defineBackground(() => {
     .then(() =>
       Promise.all([
         syncContentScriptRegistrations(),
-        syncUpdateAlarm(),
+        clearLegacyUpdateAlarm(),
         syncUpdateBadge(),
         chrome.alarms.get(VAULT_ALARM).then((alarm) => {
           if (!alarm) return chrome.alarms.create(VAULT_ALARM, { periodInMinutes: 1 });
         }),
       ]),
     )
-    .catch(() => console.warn('[VESPER] 初始化失败'));
+    .catch(() => console.warn('[Vesper] 初始化失败'));
+
+  // Chrome 应用商店在后台下载完新版本并待重启时触发
+  chrome.runtime.onUpdateAvailable?.addListener((details) => {
+    const next = buildUpdateReadyState(chrome.runtime.getManifest().version, details.version);
+    if (!next) return;
+    void saveUpdateState(next)
+      .then(() => syncUpdateBadge(next))
+      .catch(() => {});
+  });
 
   chrome.runtime.onInstalled.addListener(() => {
     // 右键菜单：打开工作台 + 选中即脱敏（文档 T7）
     void setupContextMenus();
-    void ready.then(() => Promise.all([syncUpdateAlarm(), syncUpdateBadge()])).catch(() => {});
+    void ready
+      .then(() => Promise.all([clearLegacyUpdateAlarm(), syncUpdateBadge()]))
+      .catch(() => {});
   });
 
-  // 浏览器启动时补一次菜单与更新检查定时器
+  // 浏览器启动时补一次菜单并同步商店更新状态角标
   chrome.runtime.onStartup.addListener(() => {
     void setupContextMenus();
-    void ready.then(() => Promise.all([syncUpdateAlarm(), syncUpdateBadge()])).catch(() => {});
+    void ready
+      .then(() => Promise.all([clearLegacyUpdateAlarm(), syncUpdateBadge()]))
+      .catch(() => {});
   });
 
   chrome.alarms?.onAlarm.addListener((alarm) => {
     if (alarm.name === VAULT_ALARM) {
       void stableVault.sweep().catch(() => {});
-      return;
     }
-    if (alarm.name !== UPDATE_ALARM_NAME) return;
-    void (async () => {
-      await ready;
-      if ((await getSettings())?.autoCheckUpdate ?? true) {
-        await checkForUpdates(false);
-      }
-    })();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes['vesper:settings']) {
-      void syncUpdateAlarm();
-    }
     if (area === 'local' && changes[UPDATE_STATE_KEY]) {
       void syncUpdateBadge(changes[UPDATE_STATE_KEY].newValue as UpdateState | undefined);
     }
@@ -947,6 +918,7 @@ export default defineBackground(() => {
 
   // 消息路由
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id) return false;
     if (msg?.type === 'PING_NATIVE_SIDE_PANEL') return false;
     void (async () => {
       await ready;
@@ -1004,7 +976,7 @@ export default defineBackground(() => {
           await ensureEnginePage();
           return true;
         case 'CHECK_UPDATE':
-          return await checkForUpdates(Boolean(msg.force));
+          return await checkForUpdates();
         case 'OPEN_WORKBENCH':
           await openWorkbench();
           return;

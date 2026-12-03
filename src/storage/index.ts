@@ -54,9 +54,9 @@ export interface Settings {
   globalMode: SiteMode;
   /** 全局模式下的排除名单（域名数组）；list 模式下忽略 */
   excludeHosts: string[];
-  /** 是否定期自动通过公开 GitHub Releases API 检查版本更新（默认开） */
+  /** @deprecated 已迁移至 Chrome 应用商店原生更新机制，仅兼容读取旧配置 */
   autoCheckUpdate?: boolean;
-  /** 本地解压加载的扩展目录（用于生成一键复制更新命令，默认 ~/.vesper/extension） */
+  /** @deprecated 已移除命令更新入口，仅兼容读取旧配置 */
   installDir?: string;
   /** 是否在网页粘贴预览弹窗中显示可折叠的脱敏结果/原文对照区（默认关） */
   showPasteTextPreview?: boolean;
@@ -137,7 +137,6 @@ async function doEnsureSeeded(): Promise<void> {
       siteScope: 'list',
       globalMode: 'preview',
       excludeHosts: [...DEFAULT_EXCLUDE_HOSTS],
-      autoCheckUpdate: true,
     } satisfies Settings);
   }
 
@@ -610,7 +609,7 @@ export async function exportAll(): Promise<ExportBundle> {
       siteScope: settings?.siteScope ?? 'list',
       globalMode: settings?.globalMode ?? 'preview',
       excludeHosts: settings?.excludeHosts ?? [],
-      autoCheckUpdate: settings?.autoCheckUpdate ?? true,
+      showPasteTextPreview: settings?.showPasteTextPreview ?? false,
       enableStats: settings?.enableStats ?? false,
     },
   };
@@ -620,7 +619,7 @@ export async function exportAll(): Promise<ExportBundle> {
 export function validateImport(data: unknown): string | null {
   if (typeof data !== 'object' || data == null) return '文件不是合法的 JSON 对象';
   const d = data as Partial<ExportBundle>;
-  if (d.app !== 'vesper') return '不是 VESPER 导出的文件';
+  if (d.app !== 'vesper') return '不是 Vesper 导出的文件';
   if (
     !Number.isInteger(d.schemaVersion) ||
     d.schemaVersion! < 1 ||
@@ -640,7 +639,10 @@ export function validateImport(data: unknown): string | null {
     (settings.excludeHosts !== undefined &&
       (!Array.isArray(settings.excludeHosts) ||
         settings.excludeHosts.some((h) => typeof h !== 'string'))) ||
+    (settings.showPasteTextPreview !== undefined &&
+      typeof settings.showPasteTextPreview !== 'boolean') ||
     (settings.autoCheckUpdate !== undefined && typeof settings.autoCheckUpdate !== 'boolean') ||
+    (settings.installDir !== undefined && typeof settings.installDir !== 'string') ||
     (settings.enableStats !== undefined && typeof settings.enableStats !== 'boolean')
   ) {
     return '设置结构不合法';
@@ -754,12 +756,14 @@ export async function importAll(bundle: ExportBundle): Promise<void> {
       };
     });
     const settings: Settings = {
-      ...bundle.settings,
+      globalEnabled: bundle.settings.globalEnabled,
       activeSchemeId,
+      persistMappings: bundle.settings.persistMappings,
       siteScope: bundle.settings.siteScope ?? 'list',
       globalMode: bundle.settings.globalMode ?? 'preview',
       excludeHosts: bundle.settings.excludeHosts ?? [...DEFAULT_EXCLUDE_HOSTS],
-      autoCheckUpdate: bundle.settings.autoCheckUpdate ?? true,
+      showPasteTextPreview: bundle.settings.showPasteTextPreview ?? false,
+      enableStats: bundle.settings.enableStats ?? false,
       dailyCount: current?.dailyCount ?? { date: today(), count: 0 },
     };
     await chrome.storage.local.set({

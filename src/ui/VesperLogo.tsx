@@ -5,7 +5,7 @@ interface VesperLogoProps {
   className?: string;
 }
 
-/** VESPER 品牌徽标组件：半阖之瞳（Veiled Eye） */
+/** Vesper 品牌徽标组件：半阖之瞳（Veiled Eye） */
 export default function VesperLogo({ size = 20, className = '' }: VesperLogoProps) {
   return (
     <svg

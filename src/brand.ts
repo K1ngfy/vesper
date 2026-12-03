@@ -1,5 +1,5 @@
 /**
- * VESPER 品牌徽标定义：半阖之瞳（Veiled Eye），纯矢量几何路径。
+ * Vesper 品牌徽标定义：半阖之瞳（Veiled Eye），纯矢量几何路径。
  * 供 React UI（src/ui/VesperLogo.tsx）、content script Shadow DOM（src/content/ui.ts）
  * 及 background 注入提示共享；DOM 构造严格使用 createElementNS，兼容 Trusted Types CSP。
  */

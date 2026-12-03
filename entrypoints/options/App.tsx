@@ -2,7 +2,7 @@
  * 配置页（VESPEER.md 4.4，T5）：方案管理 | 站点拦截 | 设置与数据。
  */
 import { useEffect, useState } from 'react';
-import { hasAvailableUpdate, type UpdateState } from '@/src/core/update';
+import { hasAvailableUpdate, isUpdateReadyToReload, type UpdateState } from '@/src/core/update';
 import {
   getSettings,
   getUpdateState,
@@ -29,6 +29,7 @@ export default function App() {
   const [updateState, setUpdateState] = useState<UpdateState | undefined>(undefined);
   const version = chrome.runtime.getManifest().version;
   const hasUpdate = hasAvailableUpdate(version, updateState);
+  const updateReady = isUpdateReadyToReload(version, updateState);
 
   useEffect(() => {
     void Promise.all([getUpdateState(), getSettings()]).then(([u, s]) => {
@@ -83,7 +84,9 @@ export default function App() {
                 data-testid="options-update-dot"
                 title={
                   updateState?.latestVersion
-                    ? t.options.updateAvailableText(updateState.latestVersion)
+                    ? updateReady
+                      ? t.options.updateReadyText(updateState.latestVersion)
+                      : t.options.updateAvailableText(updateState.latestVersion)
                     : t.options.updateAvailableBadge
                 }
                 aria-label={t.options.updateAvailableBadge}

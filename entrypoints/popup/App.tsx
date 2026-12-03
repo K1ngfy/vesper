@@ -8,12 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { Scheme, SiteRule, SiteScope } from '@/src/core/types';
-import {
-  buildUpdateCommand,
-  GITHUB_RELEASES_URL,
-  hasAvailableUpdate,
-  type UpdateState,
-} from '@/src/core/update';
+import { hasAvailableUpdate, isUpdateReadyToReload, type UpdateState } from '@/src/core/update';
 import { sendMessage, type SiteStateResponse } from '@/src/messages';
 import {
   ensureSeeded,
@@ -49,14 +44,13 @@ export default function App() {
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | undefined>(undefined);
-  const [installDir, setInstallDir] = useState<string | undefined>(undefined);
   const [enableStats, setEnableStats] = useState(false);
-  const [copiedCmd, setCopiedCmd] = useState(false);
-  const copiedTimerRef = useRef<number | undefined>(undefined);
   const windowIdRef = useRef<number | undefined>(undefined);
   const tabIdRef = useRef<number | undefined>(undefined);
   const bypassNativeSidePanelRef = useRef(false);
-  const hasUpdate = hasAvailableUpdate(chrome.runtime.getManifest().version, updateState);
+  const version = chrome.runtime.getManifest().version;
+  const hasUpdate = hasAvailableUpdate(version, updateState);
+  const updateReady = isUpdateReadyToReload(version, updateState);
 
   async function refreshSiteState() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -100,7 +94,7 @@ export default function App() {
       }
     });
 
-    // 立即预取当前窗口与活动标签 ID，同时借助 activeTab 探测宿主是否为 Arc 浏览器
+    // 立即预取当前窗口与活动标签 ID，识别 arc:// 内部页以适配侧边栏窗口兜底
     void chrome.windows
       .getCurrent()
       .then((win) => {
@@ -115,26 +109,6 @@ export default function App() {
         if (tab?.url?.startsWith('arc://')) {
           bypassNativeSidePanelRef.current = true;
           void chrome.storage.local.set({ 'vesper:isArc': true }).catch(() => {});
-        } else if (tab?.id != null && /^https?:\/\//.test(tab.url ?? '')) {
-          void chrome.scripting
-            ?.executeScript({
-              target: { tabId: tab.id },
-              func: () => {
-                const s = getComputedStyle(document.documentElement);
-                return Boolean(
-                  s.getPropertyValue('--arc-palette-title').trim() ||
-                  s.getPropertyValue('--arc-palette-background').trim() ||
-                  s.getPropertyValue('--arc-background-simple-color').trim(),
-                );
-              },
-            })
-            .then((res) => {
-              if (res?.[0]?.result === true) {
-                bypassNativeSidePanelRef.current = true;
-                void chrome.storage.local.set({ 'vesper:isArc': true }).catch(() => {});
-              }
-            })
-            .catch(() => {});
         }
       })
       .catch(() => {});
@@ -149,7 +123,6 @@ export default function App() {
       if (settings) {
         setGlobalEnabled(settings.globalEnabled);
         setScope(settings.siteScope ?? 'list');
-        setInstallDir(settings.installDir);
         setEnableStats(Boolean(settings.enableStats));
       }
       setUpdateState(upd);
@@ -170,24 +143,9 @@ export default function App() {
     chrome.storage.onChanged.addListener(onChange);
     return () => {
       window.clearTimeout(arcStyleTimer);
-      window.clearTimeout(copiedTimerRef.current);
       chrome.storage.onChanged.removeListener(onChange);
     };
   }, []);
-
-  async function copyUpdateCmd() {
-    if (!updateState?.latestVersion) return;
-    const cmd = buildUpdateCommand(updateState.latestVersion, installDir);
-    if (!cmd) return;
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedCmd(true);
-      window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopiedCmd(false), 2000);
-    } catch {
-      // 忽略剪贴板写入受限时的异常
-    }
-  }
 
   async function toggleGlobal() {
     const settings = await getSettings();
@@ -365,38 +323,24 @@ export default function App() {
           data-testid="popup-update-banner"
           className="mb-3 rounded-md border border-red-200 bg-red-50/80 px-2.5 py-2 text-xs text-red-900"
         >
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
-              {t.options.updateAvailableText(updateState.latestVersion)}
+          <div className="flex items-center gap-1.5 font-medium">
+            <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-500" />
+            <span>
+              {updateReady
+                ? t.options.updateReadyText(updateState.latestVersion)
+                : t.options.updateDownloadingText(updateState.latestVersion)}
             </span>
-            <a
-              href={updateState.releaseUrl ?? GITHUB_RELEASES_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[11px] text-red-700 underline hover:text-red-900"
-            >
-              {t.options.updateDetails}
-            </a>
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="popup-copy-update-cmd"
-              onClick={() => void copyUpdateCmd()}
-              className="flex-1 rounded bg-black px-2 py-1 text-[11px] font-medium text-white hover:bg-neutral-800"
-            >
-              {copiedCmd ? t.options.copiedUpdateCmd : t.options.copyUpdateCmd}
-            </button>
+          {updateReady && (
             <button
               type="button"
               data-testid="popup-reload-extension"
               onClick={() => chrome.runtime.reload()}
-              className="rounded border border-red-300 bg-white px-2 py-1 text-[11px] font-medium text-red-900 hover:border-red-500"
+              className="mt-2 w-full rounded bg-black px-2 py-1 text-[11px] font-medium text-white hover:bg-neutral-800"
             >
-              {t.options.reloadExtension}
+              {t.options.restartToUpdate}
             </button>
-          </div>
+          )}
         </div>
       )}
 
@@ -452,7 +396,9 @@ export default function App() {
               data-testid="popup-update-dot"
               title={
                 updateState?.latestVersion
-                  ? t.options.updateAvailableText(updateState.latestVersion)
+                  ? updateReady
+                    ? t.options.updateReadyText(updateState.latestVersion)
+                    : t.options.updateAvailableText(updateState.latestVersion)
                   : t.options.updateAvailableBadge
               }
               aria-label={t.options.updateAvailableBadge}

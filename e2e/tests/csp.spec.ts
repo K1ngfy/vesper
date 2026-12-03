@@ -95,7 +95,7 @@ test.describe('Trusted Types 站点（innerHTML 被禁）', () => {
     await setup(page, 'auto');
     await realPaste(page, context, '#ta', '星辰科技项目');
     await expect(page.locator('#ta')).toHaveValue('公司A项目');
-    await expect(page.getByText(/VESPER 已脱敏 1 处/)).toBeVisible();
+    await expect(page.getByText(/Vesper 已脱敏 1 处/)).toBeVisible();
     expect(errors).toEqual([]);
   });
 });

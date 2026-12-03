@@ -4,11 +4,9 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
-  buildUpdateCommand,
-  DEFAULT_INSTALL_DIR,
-  GITHUB_RELEASES_URL,
   GITHUB_REPO_URL,
   hasAvailableUpdate,
+  isUpdateReadyToReload,
   type UpdateState,
 } from '../../core/update';
 import { sendMessage } from '../../messages';
@@ -37,14 +35,12 @@ export default function SettingsTab() {
   const [updateState, setUpdateState] = useState<UpdateState | undefined>(undefined);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
-  const [copiedCmd, setCopiedCmd] = useState(false);
   const [clearedCache, setClearedCache] = useState(false);
   const [cacheBytes, setCacheBytes] = useState(0);
   const [clearedStats, setClearedStats] = useState(false);
   const [statsBytes, setStatsBytes] = useState(0);
   const [notice, setNotice] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
-  const copiedTimerRef = useRef<number | undefined>(undefined);
   const clearCacheTimerRef = useRef<number | undefined>(undefined);
   const clearStatsTimerRef = useRef<number | undefined>(undefined);
 
@@ -66,26 +62,11 @@ export default function SettingsTab() {
     };
     chrome.storage.onChanged.addListener(onChange);
     return () => {
-      window.clearTimeout(copiedTimerRef.current);
       window.clearTimeout(clearCacheTimerRef.current);
       window.clearTimeout(clearStatsTimerRef.current);
       chrome.storage.onChanged.removeListener(onChange);
     };
   }, []);
-
-  async function onCopyUpdateCmd() {
-    if (!updateState?.latestVersion) return;
-    const cmd = buildUpdateCommand(updateState.latestVersion, settings?.installDir);
-    if (!cmd) return;
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedCmd(true);
-      window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopiedCmd(false), 2000);
-    } catch {
-      // 忽略剪贴板写入异常
-    }
-  }
 
   async function update(patch: Partial<Settings>) {
     if (!settings) return;
@@ -181,12 +162,18 @@ export default function SettingsTab() {
     setCheckingUpdate(true);
     setUpdateMsg('');
     try {
-      const next = await sendMessage({ type: 'CHECK_UPDATE', force: true });
+      const next = await sendMessage({ type: 'CHECK_UPDATE' });
       setUpdateState(next);
-      if (next?.lastError) {
-        setUpdateMsg(t.options.checkUpdateFailed(next.lastError));
-      } else if (hasAvailableUpdate(version, next) && next?.latestVersion) {
-        setUpdateMsg(t.options.updateAvailableText(next.latestVersion));
+      if (hasAvailableUpdate(version, next) && next?.latestVersion) {
+        setUpdateMsg(
+          isUpdateReadyToReload(version, next)
+            ? t.options.updateReadyText(next.latestVersion)
+            : t.options.updateDownloadingText(next.latestVersion),
+        );
+      } else if (next?.status === 'throttled') {
+        setUpdateMsg(t.options.updateThrottled);
+      } else if (next?.status === 'unsupported') {
+        setUpdateMsg(t.options.updateUnsupported);
       } else {
         setUpdateMsg(t.options.upToDate(version));
       }
@@ -199,6 +186,7 @@ export default function SettingsTab() {
 
   const version = chrome.runtime.getManifest().version;
   const hasUpdate = hasAvailableUpdate(version, updateState);
+  const updateReady = isUpdateReadyToReload(version, updateState);
 
   return (
     <div className="max-w-2xl space-y-5">
@@ -213,34 +201,6 @@ export default function SettingsTab() {
             <Toggle
               checked={settings?.globalEnabled ?? true}
               onChange={(v) => void update({ globalEnabled: v })}
-            />
-          </label>
-
-          <label className="flex items-start justify-between gap-4 px-4 py-3">
-            <span>
-              <span className="font-medium">{t.options.autoCheckUpdate}</span>
-              <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-                {t.options.autoCheckUpdateDesc}
-              </span>
-            </span>
-            <Toggle
-              checked={settings?.autoCheckUpdate ?? true}
-              onChange={(v) => void update({ autoCheckUpdate: v })}
-            />
-          </label>
-
-          <label className="block px-4 py-3">
-            <span className="font-medium">{t.options.installDir}</span>
-            <span className="mt-0.5 block text-[11px] leading-relaxed text-[var(--vesper-text-dim)]">
-              {t.options.installDirDesc}
-            </span>
-            <input
-              type="text"
-              data-testid="settings-install-dir"
-              value={settings?.installDir ?? ''}
-              placeholder={DEFAULT_INSTALL_DIR}
-              onChange={(e) => void update({ installDir: e.target.value })}
-              className="mt-2 w-full rounded-md border border-[var(--vesper-border)] bg-white px-2.5 py-1.5 font-mono text-xs text-[var(--vesper-text)] focus:border-black focus:outline-none"
             />
           </label>
         </div>
@@ -395,34 +355,20 @@ export default function SettingsTab() {
           >
             <span className="inline-flex items-center gap-1.5 font-medium">
               <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
-              {t.options.updateAvailableText(updateState.latestVersion)}
+              {updateReady
+                ? t.options.updateReadyText(updateState.latestVersion)
+                : t.options.updateDownloadingText(updateState.latestVersion)}
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="settings-copy-update-cmd"
-                onClick={() => void onCopyUpdateCmd()}
-                className="rounded bg-black px-2.5 py-1 font-medium text-white hover:bg-neutral-800"
-              >
-                {copiedCmd ? t.options.copiedUpdateCmd : t.options.copyUpdateCmd}
-              </button>
+            {updateReady && (
               <button
                 type="button"
                 data-testid="settings-reload-extension"
                 onClick={() => chrome.runtime.reload()}
-                className="rounded border border-red-300 bg-white px-2.5 py-1 font-medium text-red-900 hover:border-red-500"
+                className="rounded bg-black px-2.5 py-1 font-medium text-white hover:bg-neutral-800"
               >
-                {t.options.reloadExtension}
+                {t.options.restartToUpdate}
               </button>
-              <a
-                href={updateState.releaseUrl ?? GITHUB_RELEASES_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded border border-red-300 bg-white px-2.5 py-1 font-medium text-red-900 hover:border-red-500"
-              >
-                {t.options.downloadUpdate}
-              </a>
-            </div>
+            )}
           </div>
         )}
         {updateMsg && !hasUpdate && (
@@ -430,11 +376,12 @@ export default function SettingsTab() {
         )}
         <div className="space-y-1 text-xs text-[var(--vesper-text-dim)]">
           <div>
-            VESPER v{version} · {t.slogan}
+            {t.appName} v{version} · {t.slogan}
           </div>
+          <div>{t.options.updateStoreHint}</div>
           <div>{t.options.privacy}</div>
           <div className="pt-1 font-mono text-[10px]">
-            VESPER processes all text locally on your device. It collects, stores remotely, and
+            Vesper processes all text locally on your device. It collects, stores remotely, and
             transmits no data. Your rules and texts never leave your browser.
           </div>
         </div>

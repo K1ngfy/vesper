@@ -21,7 +21,7 @@ function releaseWorker(worker: Worker): void {
   else worker.terminate();
 }
 
-/** Run in an extension page, where the worker URL and CSP belong to VESPER. */
+/** Run in an extension page, where the worker URL and CSP belong to Vesper. */
 export function startEngineJob(
   text: string,
   scheme: Scheme,

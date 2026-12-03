@@ -57,7 +57,7 @@ export type Message =
     }
   | { type: 'REFRESH_SITE_REGISTRATIONS' }
   | { type: 'ENSURE_ENGINE' }
-  | { type: 'CHECK_UPDATE'; force?: boolean }
+  | { type: 'CHECK_UPDATE' }
   | { type: 'OPEN_WORKBENCH' }
   | { type: 'OPEN_SIDE_PANEL_FALLBACK'; windowId?: number }
   | { type: 'VERIFY_SIDE_PANEL_OPENED'; windowId?: number }

@@ -631,7 +631,7 @@ export function showToast(message: string, actions: ToastActions = {}): () => vo
   }
 }
 
-/** 判断事件目标是否在 VESPER 自身 UI 内（护栏） */
+/** 判断事件目标是否在 Vesper 自身 UI 内（护栏） */
 export function isOwnUI(el: EventTarget | null): boolean {
   return el === root?.host || (el instanceof Node && Boolean(root?.contains(el)));
 }

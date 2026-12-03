@@ -33,7 +33,11 @@ chrome.runtime.onConnect.addListener((port) => {
         if (!connected) return;
         // Bound individual Chrome IPC messages even when matches outnumber input lines.
         const { hits, output, mapping, durationMs } = result;
-        const summary = { hits: [], hitCount: hits.length, durationMs };
+        const ruleHitCounts: Record<string, number> = {};
+        for (const hit of hits) {
+          ruleHitCounts[hit.ruleId] = (ruleHitCounts[hit.ruleId] ?? 0) + 1;
+        }
+        const summary = { hits: [], hitCount: hits.length, durationMs, ruleHitCounts };
         const response = review
           ? result
           : mode === 'warn-only'

@@ -2,8 +2,8 @@
  * 简体中文文案（VESPEER.md D7：文案集中，预留英文，不硬编码散落）。
  */
 export const zhCN = {
-  appName: 'VESPER',
-  slogan: '粘贴之前，先过一遍暮星。',
+  appName: 'Vesper',
+  slogan: '粘贴之前，先过一遍 Vesper。',
 
   detectors: {
     google_key: {
@@ -269,7 +269,7 @@ export const zhCN = {
     globalModeHint: '全局拦截所有站点时，遇到敏感信息的处理方式',
     selectorAdvanced: '高级：自定义输入框定位',
     selectorHelp:
-      '当某站点的输入框无法被自动识别时可使用。VESPER 会用 el.closest(选择器) 命中的元素作为拦截目标，选择器需匹配输入框本身或其包含元素。',
+      '当某站点的输入框无法被自动识别时可使用。Vesper 会用 el.closest(选择器) 命中的元素作为拦截目标，选择器需匹配输入框本身或其包含元素。',
     copyAiPrompt: '复制 AI 提示词',
     aiPromptCopied: 'AI 提示词已复制，可粘贴给 AI 生成选择器',
     selectorAiPrompt:
@@ -288,9 +288,6 @@ export const zhCN = {
     clearMappingCache: '清理映射缓存',
     clearedMappingCache: '已清理映射缓存',
     importInvalid: '文件校验失败：',
-    autoCheckUpdate: '自动检查版本更新',
-    autoCheckUpdateDesc:
-      '定期（每 12 小时）通过公开的 GitHub Releases 接口检查是否有新正式版发布，不携带 Cookie 与任何本地文本或规则数据。',
     showPasteTextPreview: '粘贴预览显示全文对照',
     showPasteTextPreviewDesc:
       '开启后，网页粘贴预览弹窗会增加可折叠的「脱敏结果 / 原文」对照框（长文本默认收起，仅在扩展隔离视图中展示）。',
@@ -328,19 +325,17 @@ export const zhCN = {
     checkingUpdate: '检查中…',
     updateAvailableBadge: '有可用新版本',
     updateAvailableText: (v: string) => `发现新版本 v${v}`,
-    downloadUpdate: '前往下载',
-    updateDetails: '详情',
-    copyUpdateCmd: '复制更新命令',
-    copiedUpdateCmd: '已复制命令',
-    reloadExtension: '重载扩展',
-    installDir: '本地扩展目录',
-    installDirDesc:
-      '用于生成终端一键更新命令（macOS / Linux）；留空则默认使用 ~/.vesper/extension。',
+    updateReadyText: (v: string) => `新版本 v${v} 已就绪`,
+    updateDownloadingText: (v: string) => `发现新版本 v${v}，Chrome 正在后台下载…`,
+    restartToUpdate: '立即重启更新',
+    updateStoreHint: '自动更新由 Chrome 应用商店托管，新版本下载完成后可一键重启生效。',
     upToDate: (v: string) => `当前已是最新版本（v${v}）`,
+    updateThrottled: '检查过于频繁，请稍后再试（Chrome 应用商店会在后台自动检查更新）',
+    updateUnsupported: '当前非 Chrome 应用商店安装版本，商店自动更新仅在应用商店安装后生效',
     checkUpdateFailed: (err: string) => `检查更新失败：${err}`,
     about: '关于',
     githubRepo: '访问 GitHub 仓库',
-    privacy: 'VESPER 全程本地处理，不收集、不上传、不传输任何数据。你的规则与文本永不离开浏览器。',
+    privacy: 'Vesper 全程本地处理，不收集、不上传、不传输任何数据。你的规则与文本永不离开浏览器。',
   },
 
   workbench: {
@@ -406,8 +401,8 @@ export const zhCN = {
   },
 
   content: {
-    toastDesensitized: (n: number) => `VESPER 已脱敏 ${n} 处`,
-    toastWarn: (n: number) => `VESPER 发现 ${n} 处敏感信息，已按"仅提醒"放行原文`,
+    toastDesensitized: (n: number) => `Vesper 已脱敏 ${n} 处`,
+    toastWarn: (n: number) => `Vesper 发现 ${n} 处敏感信息，已按"仅提醒"放行原文`,
     toastKickerSuccess: '隐私脱敏防护',
     toastKickerWarn: '敏感信息提醒',
     toastKickerError: '粘贴异常提示',
@@ -441,7 +436,7 @@ export const zhCN = {
     stableCommitFailed: '无法保存本次令牌映射，已阻止粘贴。请重试。',
     previewFailed: '无法完成本次脱敏或显示预览，已阻止粘贴。请重试或使用工作台。',
     pasteTooLarge: '粘贴文本过大，已阻止粘贴。请分批粘贴或使用工作台导入文件。',
-    contextInvalidated: 'VESPER 扩展已更新，请刷新当前页面后再粘贴。',
+    contextInvalidated: 'Vesper 扩展已更新，请刷新当前页面后再粘贴。',
     configChanged: '站点脱敏配置已更新，本次粘贴已取消。请重新粘贴。',
     originalCopied: '无法自动回填，已复制文本。请再次粘贴。',
   },
